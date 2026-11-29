@@ -70,6 +70,7 @@ test.describe("Sprint 6 disposable full-stack acceptance", () => {
       forbidden: string[] = [];
     let owner: Identity | undefined;
     for (const page of [ownerPage, friendPage]) {
+      page.setDefaultTimeout(10_000);
       page.on("request", (request) => {
         const url = new URL(request.url());
         if (["4001", "4002", "4003", "4004"].includes(url.port))
@@ -427,24 +428,89 @@ test.describe("Sprint 6 disposable full-stack acceptance", () => {
         .selectOption("CONTROLLER");
       await expect(roomStatus(friendPage)).toContainText("CONTROLLER");
       await test.step("KIN-288/KIN-292/KIN-293: bidirectional playback, chat and reactions", async () => {
+        for (const page of [ownerPage, friendPage])
+          await expect
+            .poll(
+              () =>
+                page
+                  .locator("video")
+                  .evaluate((el: HTMLVideoElement) => el.readyState),
+              { timeout: 45_000 },
+            )
+            .toBeGreaterThanOrEqual(2);
         await ownerPage
           .getByRole("button", { name: "Play", exact: true })
           .click();
         await expect(roomStatus(friendPage)).toContainText("PLAYING");
+        await expect
+          .poll(async () => {
+            const enable = friendPage.getByRole("button", {
+              name: "Enable playback",
+              exact: true,
+            });
+            if (await enable.isVisible()) await enable.click();
+            return friendPage
+              .locator("video")
+              .evaluate((el: HTMLVideoElement) => el.paused);
+          })
+          .toBe(false);
+        await ownerPage
+          .getByRole("button", { name: "Pause", exact: true })
+          .click();
+        await expect(roomStatus(friendPage)).toContainText("PAUSED");
+        await expect
+          .poll(() =>
+            friendPage
+              .locator("video")
+              .evaluate((el: HTMLVideoElement) => el.paused),
+          )
+          .toBe(true);
+        await friendPage
+          .getByRole("button", { name: "Play", exact: true })
+          .click();
+        await expect(roomStatus(ownerPage)).toContainText("PLAYING");
+        await expect
+          .poll(() =>
+            ownerPage
+              .locator("video")
+              .evaluate((el: HTMLVideoElement) => el.paused),
+          )
+          .toBe(false);
         await friendPage
           .getByRole("button", { name: "Pause", exact: true })
           .click();
         await expect(roomStatus(ownerPage)).toContainText("PAUSED");
+        await expect
+          .poll(() =>
+            ownerPage
+              .locator("video")
+              .evaluate((el: HTMLVideoElement) => el.paused),
+          )
+          .toBe(true);
         await friendPage.getByLabel("Seek position (seconds)").fill("6");
         await friendPage
           .getByRole("button", { name: "Seek", exact: true })
           .click();
         await expect(roomStatus(ownerPage)).toContainText("@ 6s");
+        await expect
+          .poll(() =>
+            ownerPage
+              .locator("video")
+              .evaluate((el: HTMLVideoElement) => el.currentTime),
+          )
+          .toBeCloseTo(6, 0);
         await ownerPage.getByLabel("Seek position (seconds)").fill("4");
         await ownerPage
           .getByRole("button", { name: "Seek", exact: true })
           .click();
         await expect(roomStatus(friendPage)).toContainText("@ 4s");
+        await expect
+          .poll(() =>
+            friendPage
+              .locator("video")
+              .evaluate((el: HTMLVideoElement) => el.currentTime),
+          )
+          .toBeCloseTo(4, 0);
         await ownerPage.getByLabel("Chat message").fill("hello from owner");
         await ownerPage
           .getByRole("button", { name: "Send", exact: true })
