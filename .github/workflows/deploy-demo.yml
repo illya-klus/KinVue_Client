@@ -1,0 +1,65 @@
+name: Deploy demo
+
+# CD for the single-EC2 demo: after Playwright passes on main, the tested web
+# commit is rebuilt and restarted on the running demo instance through SSM.
+# The deploy tool lives in KinVue_Server (deploy/ec2/aws/kinvue-ec2.mjs).
+# Needs repository variables AWS_DEPLOY_ROLE_ARN and AWS_REGION, created by
+# `pnpm demo:aws ci-role` in KinVue_Server. Without them the job is skipped.
+#
+# workflow_run fires only once this file is on the default branch (main).
+
+on:
+  workflow_run:
+    workflows: [Playwright]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      client_ref:
+        description: KinVue_Client branch, tag or SHA
+        default: main
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: kinvue-demo-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      vars.AWS_DEPLOY_ROLE_ARN != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout deploy tool (KinVue_Server)
+        uses: actions/checkout@v4
+        with:
+          repository: illya-klus/KinVue_Server
+          ref: dev
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install deploy tool dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Deploy to the demo instance
+        env:
+          CLIENT_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.client_ref || github.event.workflow_run.head_sha }}
+        run: node deploy/ec2/aws/kinvue-ec2.mjs deploy "" "$CLIENT_REF"
