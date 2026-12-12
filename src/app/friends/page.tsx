@@ -1,253 +1,209 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { RequireAuth } from "@/components/auth/require-auth";
-import { StatusMessage } from "@/components/ui/status-message";
+import { PageTabs } from "@/components/layout/page-tabs";
+import { PersonRow } from "@/components/people/person-row";
+import { Icon } from "@/components/ui/icons";
+import { LoadMore } from "@/components/ui/load-more";
+import { EmptyState, Notice, RowSkeletons } from "@/components/ui/states";
+import { useToast } from "@/components/ui/toast";
 import {
   acceptFriendRequest,
   fetchFriends,
   fetchIncomingRequests,
   fetchOutgoingRequests,
   rejectFriendRequest,
-  type Page,
 } from "@/lib/api/friends";
-import type { FriendRequestRow, FriendRow } from "@/lib/types/domain";
-
-type Tab = "friends" | "incoming" | "outgoing";
-type FriendPages = {
-  friends: Page<FriendRow>;
-  incoming: Page<FriendRequestRow>;
-  outgoing: Page<FriendRequestRow>;
-};
+import { describeError } from "@/lib/gateway/errors";
+import { usePaged } from "@/lib/hooks/use-paged";
+import { usePeople } from "@/lib/people/people-context";
+import type { FriendRequestRow } from "@/lib/types/domain";
 
 export default function FriendsPage() {
   return (
     <RequireAuth>
-      <FriendsContent />
+      <Suspense>
+        <People />
+      </Suspense>
     </RequireAuth>
   );
 }
 
-function FriendsContent() {
-  const [tab, setTab] = useState<Tab>("friends");
-  const [pages, setPages] = useState<FriendPages | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const reload = useCallback(async () => {
-    const [friends, incoming, outgoing] = await Promise.all([
-      fetchFriends(),
-      fetchIncomingRequests(),
-      fetchOutgoingRequests(),
-    ]);
-    setPages({ friends, incoming, outgoing });
-  }, []);
-
-  useEffect(() => {
-    void reload().catch((err: unknown) => {
-      setError(
-        err instanceof Error ? err.message : "Could not load friends data",
-      );
-    });
-  }, [reload]);
-
-  async function resolveRequest(id: string, accepted: boolean) {
-    setBusy(true);
-    setError(null);
-    try {
-      await (accepted ? acceptFriendRequest(id) : rejectFriendRequest(id));
-      await reload();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not update friend request",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const cursor = pages?.[tab].nextCursor;
-  async function loadMore() {
-    if (!cursor || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      switch (tab) {
-        case "friends": {
-          const next = await fetchFriends(cursor);
-          setPages(
-            (current) =>
-              current && {
-                ...current,
-                friends: {
-                  items: [...current.friends.items, ...next.items],
-                  nextCursor: next.nextCursor,
-                },
-              },
-          );
-          break;
-        }
-        case "incoming":
-        case "outgoing": {
-          const next = await (tab === "incoming"
-            ? fetchIncomingRequests(cursor)
-            : fetchOutgoingRequests(cursor));
-          setPages(
-            (current) =>
-              current && {
-                ...current,
-                [tab]: {
-                  items: [...current[tab].items, ...next.items],
-                  nextCursor: next.nextCursor,
-                },
-              },
-          );
-        }
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not load more friends data",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "friends", label: "Friends" },
-    { id: "incoming", label: "Incoming" },
-    { id: "outgoing", label: "Outgoing" },
-  ];
-
+function People() {
+  const tab = useSearchParams().get("tab") === "requests" ? "requests" : "friends";
+  const { incoming, outgoing, friends } = usePeople();
   return (
-    <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Friends</h1>
-        <Link
-          href="/users/search"
-          className="text-sm font-medium text-blue-600"
-        >
-          Find people
-        </Link>
-      </div>
-      {error ? (
-        <StatusMessage tone="error" title="Friends" detail={error} />
+    <div className="page" style={{ maxWidth: 820 }}>
+      <h1 className="h1" style={{ marginBottom: 20 }}>
+        People
+      </h1>
+      <PageTabs
+        label="People"
+        current={tab === "requests" ? "/friends?tab=requests" : "/friends"}
+        tabs={[
+          { href: "/friends", label: "Friends", count: friends.length || undefined },
+          { href: "/friends?tab=requests", label: "Requests", count: incoming.length + outgoing.length || undefined },
+          { href: "/users/search", label: "Find" },
+        ]}
+      />
+      {tab === "requests" ? <Requests /> : <Friends />}
+    </div>
+  );
+}
+
+function Friends() {
+  const page = usePaged(fetchFriends, "Couldn't load your friends.");
+  if (page.error && !page.items) return <Retry message={page.error} onRetry={page.reset} />;
+  if (!page.items) return <RowSkeletons label="Loading friends" />;
+  if (!page.items.length) {
+    return (
+      <EmptyState
+        title="No friends yet"
+        action={
+          <Link className="btn btn-primary" href="/users/search">
+            Find people
+          </Link>
+        }
+      />
+    );
+  }
+  return (
+    <>
+      <ul className="list">
+        {page.items.map((f) => {
+          const name = f.displayName || f.username || "Friend";
+          return (
+            <PersonRow key={f.userId} id={f.userId} name={name} username={f.username}>
+              <Link
+                className="ibtn solid"
+                href="/movies/search"
+                aria-label={`Pick a film with ${name}`}
+                data-tip="Watch together"
+              >
+                <Icon name="rooms" />
+              </Link>
+            </PersonRow>
+          );
+        })}
+      </ul>
+      <LoadMore page={page} />
+    </>
+  );
+}
+
+function Requests() {
+  const toast = useToast();
+  const people = usePeople();
+  const incoming = usePaged(fetchIncomingRequests, "Couldn't load requests.");
+  const outgoing = usePaged(fetchOutgoingRequests, "Couldn't load sent requests.");
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function resolve(request: FriendRequestRow, accept: boolean) {
+    const name = request.otherUser?.displayName || request.otherUser?.username || "them";
+    setBusy(request.id);
+    try {
+      await (accept ? acceptFriendRequest(request.id) : rejectFriendRequest(request.id));
+      incoming.remove((r) => r.id !== request.id);
+      toast(accept ? `You and ${name} are friends` : "Declined");
+      void people.refresh();
+    } catch (err) {
+      toast(describeError(err, "That didn't work. Try again."), { error: true });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if ((incoming.error && !incoming.items) || (outgoing.error && !outgoing.items)) {
+    return (
+      <Retry
+        message={incoming.error ?? outgoing.error ?? ""}
+        onRetry={() => {
+          incoming.reset();
+          outgoing.reset();
+        }}
+      />
+    );
+  }
+  if (!incoming.items || !outgoing.items) return <RowSkeletons label="Loading requests" />;
+  if (!incoming.items.length && !outgoing.items.length) {
+    return (
+      <EmptyState title="No requests">
+        Requests you send and receive show up here.
+      </EmptyState>
+    );
+  }
+  const nameOf = (r: FriendRequestRow) => r.otherUser?.displayName || r.otherUser?.username || "Someone";
+  return (
+    <>
+      {incoming.items.length ? (
+        <section aria-labelledby="in-h">
+          <h2 id="in-h" className="h3" style={{ margin: "8px 0" }}>
+            Received
+          </h2>
+          <ul className="list">
+            {incoming.items.map((r) => (
+              <PersonRow key={r.id} id={r.fromUserId} name={nameOf(r)} username={r.otherUser?.username}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy !== null}
+                  onClick={() => void resolve(r, true)}
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  className="ibtn solid"
+                  aria-label={`Decline ${nameOf(r)}`}
+                  data-tip="Decline"
+                  disabled={busy !== null}
+                  onClick={() => void resolve(r, false)}
+                >
+                  <Icon name="close" />
+                </button>
+              </PersonRow>
+            ))}
+          </ul>
+          <LoadMore page={incoming} />
+        </section>
       ) : null}
-      <div className="flex gap-2 border-b">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            aria-pressed={tab === t.id}
-            className={`border-b-2 px-3 py-2 text-sm ${
-              tab === t.id
-                ? "border-zinc-900 font-medium"
-                : "border-transparent text-zinc-600"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-      {!pages ? (
-        error ? null : (
-          <StatusMessage title="Loading friends…" />
-        )
-      ) : tab === "friends" ? (
-        <FriendsList items={pages.friends.items} />
-      ) : tab === "incoming" ? (
-        <RequestList
-          items={pages.incoming.items}
-          busy={busy}
-          onAccept={(id) => void resolveRequest(id, true)}
-          onReject={(id) => void resolveRequest(id, false)}
-        />
-      ) : (
-        <RequestList items={pages.outgoing.items} />
-      )}
-      {cursor ? (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void loadMore()}
-          className="rounded-lg border px-3 py-1 text-sm"
-        >
-          Load more
+      {outgoing.items.length ? (
+        <section aria-labelledby="out-h" style={{ marginTop: 24 }}>
+          <h2 id="out-h" className="h3" style={{ margin: "8px 0" }}>
+            Sent
+          </h2>
+          <ul className="list">
+            {outgoing.items.map((r) => (
+              <PersonRow key={r.id} id={r.toUserId} name={nameOf(r)} username={r.otherUser?.username}>
+                <span className="pill warn">
+                  <i />
+                  Sent
+                </span>
+              </PersonRow>
+            ))}
+          </ul>
+          <LoadMore page={outgoing} />
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+
+function Retry({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <Notice
+      tone="err"
+      title={message}
+      actions={
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onRetry}>
+          <Icon name="retry" />
+          Try again
         </button>
-      ) : null}
-    </section>
-  );
-}
-
-function FriendsList({ items }: { items: FriendRow[] }) {
-  if (items.length === 0) {
-    return <StatusMessage tone="empty" title="No friends yet" />;
-  }
-  return (
-    <ul className="space-y-2">
-      {items.map((f) => (
-        <li key={f.userId} className="rounded-xl border bg-white px-4 py-3">
-          <p className="font-medium">{f.displayName ?? f.userId}</p>
-          {f.username ? (
-            <p className="text-sm text-zinc-600">@{f.username}</p>
-          ) : null}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function RequestList({
-  items,
-  onAccept,
-  onReject,
-  busy,
-}: {
-  items: FriendRequestRow[];
-  onAccept?: (id: string) => void;
-  onReject?: (id: string) => void;
-  busy?: boolean;
-}) {
-  if (items.length === 0) {
-    return <StatusMessage tone="empty" title="Nothing here" />;
-  }
-  return (
-    <ul className="space-y-2">
-      {items.map((row) => (
-        <li
-          key={row.id}
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-white px-4 py-3"
-        >
-          <div className="text-sm">
-            <p className="font-medium">
-              {row.otherUser?.displayName ?? row.fromUserId} → {row.toUserId}
-            </p>
-            <p className="text-zinc-500">{row.status}</p>
-          </div>
-          {onAccept && onReject ? (
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                className="rounded-lg border px-3 py-1 text-sm"
-                onClick={() => void onReject(row.id)}
-              >
-                Reject
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                className="rounded-lg bg-zinc-900 px-3 py-1 text-sm text-white"
-                onClick={() => void onAccept(row.id)}
-              >
-                Accept
-              </button>
-            </div>
-          ) : null}
-        </li>
-      ))}
-    </ul>
+      }
+    />
   );
 }

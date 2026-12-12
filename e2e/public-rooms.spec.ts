@@ -15,6 +15,9 @@ test("public room list shows only API results and joins the selected room", asyn
       },
     }),
   );
+  await page.route("http://localhost:4000/api/movies/movie-1", (route) =>
+    route.fulfill({ json: { movieId: "movie-1", title: "Night of the Test" } }),
+  );
   await page.route(`http://localhost:4000/api/rooms/${publicRoomId}/members`, (route) =>
     route.fulfill({
       json: {
@@ -23,20 +26,25 @@ test("public room list shows only API results and joins the selected room", asyn
         visibility: "PUBLIC",
         ownerId,
         currentUserRole: "VIEWER",
-        members: [{ userId: viewerId, role: "VIEWER", presence: "ONLINE" }],
+        members: [
+          { userId: ownerId, role: "OWNER", presence: "ONLINE" },
+          { userId: viewerId, role: "VIEWER", presence: "ONLINE" },
+        ],
       },
     }),
   );
 
   await page.goto("/rooms");
-  await expect(page.getByRole("heading", { name: "Public rooms" })).toBeVisible();
-  await expect(page.getByText(`Room ${publicRoomId}`)).toBeVisible();
-  await expect(page.getByText("Movie movie-1")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Join" })).toHaveAttribute(
-    "href",
-    `/rooms/${publicRoomId}`,
-  );
-  await page.getByRole("link", { name: "Join" }).click();
+  await expect(page.getByRole("heading", { name: "Live now" })).toBeVisible();
+  const join = page.getByRole("link", { name: "Join Night of the Test, 2 of 20 seats" });
+  await expect(join).toHaveAttribute("href", `/rooms/${publicRoomId}`);
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  // The film is named; room and film ids never appear.
+  await expect(page.getByText(publicRoomId)).toHaveCount(0);
+  await expect(page.getByText("movie-1")).toHaveCount(0);
+  await join.click();
   await expect(page).toHaveURL(new RegExp(`/rooms/${publicRoomId}$`));
-  await expect(page.getByText(`${viewerId} · VIEWER · online`)).toBeVisible();
+  await expect(page.getByRole("img", { name: /, Host$/ })).toBeAttached();
+  await expect(page.getByRole("img", { name: /, Guest$/ })).toBeAttached();
+  await expect(page.getByText(viewerId)).toHaveCount(0);
 });

@@ -14,7 +14,7 @@ const sync = (role = "OWNER", version = 0) => ({
   updatedAt: new Date().toISOString(),
   version,
 });
-async function setup(page: Page) {
+async function setup(page: Page, title = "Fixture film") {
   const sockets: WebSocketRoute[] = [],
     sent: Record<string, unknown>[] = [];
   await page.route(api + "/auth/refresh", (r) =>
@@ -33,6 +33,9 @@ async function setup(page: Page) {
         members: [],
       },
     }),
+  );
+  await page.route(api + "/movies/fixture", (r) =>
+    r.fulfill({ json: { movieId: "fixture", title, durationSeconds: 600 } }),
   );
   await page.route(api + "/movies/fixture/media-access", (r) =>
     r.fulfill({
@@ -56,38 +59,35 @@ async function setup(page: Page) {
   await expect.poll(() => sockets.length).toBe(1);
   return { sockets, sent };
 }
+const playButton = (page: Page) => page.getByRole("button", { name: /for everyone$/ });
+const timeline = (page: Page) => page.getByLabel("Position in film");
+
 test("sync gates control, commands contain IDs, and stale versions are ignored", async ({
   page,
 }) => {
   const { sockets, sent } = await setup(page);
-  await expect(
-    page.getByRole("button", { name: "Play", exact: true }),
-  ).toBeDisabled();
+  // No transport before the room has synchronised (it is hidden until the film has started).
+  await expect(playButton(page)).toHaveCount(0);
   sockets[0].send(JSON.stringify({ ...sync(), role: "INVALID" }));
-  await expect(
-    page.getByRole("button", { name: "Play", exact: true }),
-  ).toBeDisabled();
+  await expect(playButton(page)).toHaveCount(0);
   sockets[0].send(JSON.stringify(sync()));
-  await expect(
-    page.getByRole("button", { name: "Play", exact: true }),
-  ).toBeEnabled();
-  await page.getByRole("button", { name: "Play", exact: true }).click();
-  await page.getByLabel("Seek position (seconds)").fill("13.5");
-  await page.getByRole("button", { name: "Seek", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Play for everyone" })).toBeEnabled();
+  await page.getByRole("button", { name: "Play for everyone" }).click();
+  await timeline(page).focus();
+  await page.keyboard.press("ArrowRight");
   expect(sent.map((event) => event.type)).toEqual(["room.play", "room.seek"]);
-  expect(sent[1]).toMatchObject({ roomId, positionSeconds: 13.5 });
+  expect(sent[0]).toMatchObject({ roomId, positionSeconds: 7 });
+  expect(sent[1]).toMatchObject({ roomId, positionSeconds: 17 });
   expect(sent[0].eventId).toMatch(/^[a-f0-9-]{36}$/);
   sockets[0].send(
     JSON.stringify({
       ...sync("OWNER", 4),
       type: "room.playback_state_changed",
-      playbackStatus: "PLAYING",
+      playbackStatus: "PAUSED",
       positionSeconds: 13.5,
     }),
   );
-  await expect(
-    page.getByRole("status").filter({ hasText: "Your role" }),
-  ).toContainText("version 4");
+  await expect(timeline(page)).toHaveAttribute("aria-valuenow", "14");
   sockets[0].send(
     JSON.stringify({
       ...sync("OWNER", 3),
@@ -95,26 +95,39 @@ test("sync gates control, commands contain IDs, and stale versions are ignored",
       positionSeconds: 999,
     }),
   );
-  await expect(
-    page.getByRole("status").filter({ hasText: "Your role" }),
-  ).toContainText("version 4");
-  await expect(
-    page.getByRole("status").filter({ hasText: "Your role" }),
-  ).not.toContainText("999");
+  await page.waitForTimeout(300);
+  await expect(timeline(page)).toHaveAttribute("aria-valuenow", "14");
+});
+test("pause sends the live room position, not the last anchor (regression)", async ({
+  page,
+}) => {
+  const { sockets, sent } = await setup(page);
+  sockets[0].send(
+    JSON.stringify({
+      ...sync("OWNER", 1),
+      playbackStatus: "PLAYING",
+      positionSeconds: 10,
+      updatedAt: new Date(Date.now() - 20_000).toISOString(),
+    }),
+  );
+  await page.getByRole("button", { name: "Pause for everyone" }).click();
+  expect(sent[0]).toMatchObject({ type: "room.pause", roomId });
+  // 10 s anchor + ~20 s of playback since the anchor.
+  expect(Number(sent[0].positionSeconds)).toBeGreaterThanOrEqual(29.5);
+  expect(Number(sent[0].positionSeconds)).toBeLessThan(40);
 });
 test("viewer cannot control playback but can chat and react without duplicate messages", async ({
   page,
 }) => {
   const { sockets, sent } = await setup(page);
   sockets[0].send(JSON.stringify(sync("VIEWER")));
-  await expect(
-    page.getByText("Only the owner and controllers can change playback."),
-  ).toBeVisible();
-  for (const name of ["Play", "Pause", "Seek"])
-    await expect(
-      page.getByRole("button", { name, exact: true }),
-    ).toBeDisabled();
-  await page.getByLabel("Chat message").fill("Hello");
+  await expect(page.getByLabel("Host controls playback")).toBeVisible();
+  await expect(playButton(page)).toHaveCount(0);
+  await expect(page.getByRole("progressbar", { name: "Position in film" })).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(page.getByText("The host controls playback")).toBeVisible();
+  expect(sent).toEqual([]);
+  await page.getByLabel("Message", { exact: true }).fill("Hello");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   expect(sent[0]).toMatchObject({
     type: "chat.message",
@@ -132,13 +145,13 @@ test("viewer cannot control playback but can chat and react without duplicate me
   sockets[0].send(
     JSON.stringify({ ...sent[1], type: "chat.reaction_created", userId }),
   );
-  await expect(page.getByLabel("Recent reactions")).toContainText("🔥");
-  await expect(page.getByLabel("Chat message")).toHaveAttribute(
+  await expect(page.locator(".timeline .tick")).toHaveCount(1);
+  await expect(page.getByLabel("Message", { exact: true })).toHaveAttribute(
     "maxlength",
     "1000",
   );
-  await page.getByLabel("Chat message").fill("x".repeat(1001));
-  await expect(page.getByLabel("Chat message")).toHaveValue("x".repeat(1000));
+  await page.getByLabel("Message", { exact: true }).fill("x".repeat(1001));
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("x".repeat(1000));
   await page.getByRole("button", { name: "Send", exact: true }).click();
   expect(String(sent.at(-1)?.text).length).toBe(1000);
 });
@@ -147,13 +160,12 @@ test("reconnect waits for state_sync and live role changes disable controls", as
 }) => {
   const { sockets } = await setup(page);
   sockets[0].send(JSON.stringify(sync("CONTROLLER", 2)));
-  await expect(
-    page.getByRole("button", { name: "Pause", exact: true }),
-  ).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Play for everyone" })).toBeEnabled();
   sockets[0].close({ code: 1012, reason: "Resync" });
-  await expect(
-    page.getByRole("button", { name: "Pause", exact: true }),
-  ).toBeDisabled();
+  await expect(playButton(page)).toBeDisabled();
+  await expect(page.getByText(/Reconnecting…/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Connection lost" })).toBeVisible();
+  await expect(page.getByLabel("Message", { exact: true })).toBeDisabled();
   await expect.poll(() => sockets.length).toBe(2);
   sockets[1].send(
     JSON.stringify({
@@ -161,13 +173,9 @@ test("reconnect waits for state_sync and live role changes disable controls", as
       type: "room.playback_state_changed",
     }),
   );
-  await expect(
-    page.getByRole("button", { name: "Pause", exact: true }),
-  ).toBeDisabled();
+  await expect(playButton(page)).toBeDisabled();
   sockets[1].send(JSON.stringify(sync("CONTROLLER", 9)));
-  await expect(
-    page.getByRole("button", { name: "Pause", exact: true }),
-  ).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Play for everyone" })).toBeEnabled();
   sockets[1].send(
     JSON.stringify({
       type: "room.role_changed",
@@ -176,9 +184,15 @@ test("reconnect waits for state_sync and live role changes disable controls", as
       role: "VIEWER",
     }),
   );
-  await expect(
-    page.getByRole("button", { name: "Pause", exact: true }),
-  ).toBeDisabled();
+  await expect(playButton(page)).toHaveCount(0);
+  await expect(page.getByLabel("Host controls playback")).toBeVisible();
+});
+test("access denied (1008) ends the session without reconnecting", async ({ page }) => {
+  const { sockets } = await setup(page);
+  sockets[0].close({ code: 1008, reason: "Forbidden" });
+  await expect(page.getByRole("heading", { name: "No access to this room" })).toBeVisible();
+  await page.waitForTimeout(1200);
+  expect(sockets.length).toBe(1);
 });
 test("heartbeat follows 30 seconds and leaving stops participation", async ({
   page,
@@ -186,13 +200,82 @@ test("heartbeat follows 30 seconds and leaving stops participation", async ({
   await page.clock.install();
   const { sockets, sent } = await setup(page);
   sockets[0].send(JSON.stringify(sync()));
-  await expect(page.getByRole("button", { name: "Leave room" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Room menu" })).toBeEnabled();
   await page.clock.runFor(30001);
   expect(sent.some((event) => event.type === "room.heartbeat")).toBe(true);
+  await page.getByRole("button", { name: "Room menu" }).click();
   await page.getByRole("button", { name: "Leave room" }).click();
-  await expect(
-    page.getByRole("button", { name: "Play", exact: true }),
-  ).toBeDisabled();
+  await expect(playButton(page)).toBeDisabled();
+  await expect(page.getByRole("heading", { name: "You left the room" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Back to rooms" })).toBeVisible();
   expect(sent.at(-1)).toMatchObject({ type: "room.leave", roomId });
+});
+test("on a 390 px phone every top-bar control stays on screen (regression)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { sockets } = await setup(page, "A rather long film title for a small phone screen");
+  sockets[0].send(JSON.stringify(sync()));
+  await expect(page.getByRole("button", { name: "Room menu" })).toBeEnabled();
+  for (const name of ["Back to film", "Invite", "Chat", "Room menu"]) {
+    const box = await page.getByRole(name === "Back to film" ? "link" : "button", { name, exact: true }).first().boundingBox();
+    expect(box, name).not.toBeNull();
+    expect(box!.x + box!.width, name).toBeLessThanOrEqual(390);
+    expect(box!.x, name).toBeGreaterThanOrEqual(0);
+  }
+});
+test("a room clock past the end of the film is clamped to the film length (regression)", async ({
+  page,
+}) => {
+  const { sockets, sent } = await setup(page);
+  // Fixture film is 600 s; the room has been "playing" for 20 minutes since a 10 s anchor.
+  sockets[0].send(
+    JSON.stringify({
+      ...sync("OWNER", 1),
+      playbackStatus: "PLAYING",
+      positionSeconds: 10,
+      updatedAt: new Date(Date.now() - 1_200_000).toISOString(),
+    }),
+  );
+  await expect(timeline(page)).toHaveAttribute("aria-valuemax", "600");
+  await expect(timeline(page)).toHaveAttribute("aria-valuenow", "600");
+  await page.getByRole("button", { name: "Pause for everyone" }).click();
+  expect(sent[0]).toMatchObject({ type: "room.pause", roomId });
+  expect(Number(sent[0].positionSeconds)).toBeLessThanOrEqual(600);
+});
+test("rapid seeks build on the last sent target, not the unacknowledged old position (regression)", async ({
+  page,
+}) => {
+  const { sockets, sent } = await setup(page);
+  sockets[0].send(JSON.stringify({ ...sync("OWNER", 1), playbackStatus: "PLAYING", positionSeconds: 300 }));
+  await expect(page.getByRole("button", { name: "Pause for everyone" })).toBeVisible();
+  await timeline(page).focus();
+  // No server acknowledgement between the two keys.
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  expect(sent.map((e) => [e.type, e.positionSeconds])).toEqual([
+    ["room.seek", 0],
+    ["room.seek", 10],
+    ["room.seek", 20],
+  ]);
+});
+test("going offline shows the reconnect state at once and coming back resyncs (regression)", async ({
+  page,
+  context,
+}) => {
+  const { sockets } = await setup(page);
+  sockets[0].send(JSON.stringify(sync("OWNER", 1)));
+  await expect(page.getByRole("button", { name: "Play for everyone" })).toBeEnabled();
+  await context.setOffline(true);
+  // A dead network does not close a WebSocket quickly on its own; the room must not keep saying "in sync".
+  await expect(page.getByRole("heading", { name: "Connection lost" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByLabel("Message", { exact: true })).toBeDisabled();
+  await page.waitForTimeout(1500);
+  expect(sockets.length).toBe(1); // no reconnect storm while offline
+  await context.setOffline(false);
+  await expect.poll(() => sockets.length, { timeout: 5000 }).toBe(2);
+  sockets[1].send(JSON.stringify(sync("OWNER", 2)));
+  await expect(page.getByRole("button", { name: "Play for everyone" })).toBeEnabled();
+  await expect(page.getByRole("heading", { name: "Connection lost" })).toHaveCount(0);
 });

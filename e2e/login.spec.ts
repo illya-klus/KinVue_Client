@@ -32,8 +32,8 @@ test("password login restores the signed-in state and keeps refresh in an HttpOn
   await page.getByLabel("Password").fill("correct-horse-battery");
   await page.getByRole("button", { name: "Sign in" }).click();
 
-  await expect(page).toHaveURL(/\/movies\/search$/);
-  await expect(page.getByRole("heading", { name: "Movie search" })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { name: "Tonight" })).toBeVisible();
   expect(loginBody).toEqual({
     email: "alice@example.test",
     password: "correct-horse-battery",

@@ -1,92 +1,115 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { FormEvent, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
+import { Lockup } from "@/components/brand/logo";
+import { Field } from "@/components/ui/field";
+import { Hall } from "@/components/ui/hall";
+import { Notice } from "@/components/ui/states";
 import { useAuth } from "@/lib/auth/auth-context";
-import { GatewayError } from "@/lib/gateway/errors";
-import { StatusMessage } from "@/components/ui/status-message";
+import { describeError, GatewayError } from "@/lib/gateway/errors";
+import { safeReturnTo } from "@/lib/format";
 
 export default function LoginPage() {
+  return (
+    <Suspense>
+      <Login />
+    </Suspense>
+  );
+}
+
+function Login() {
   const { login, accessToken, isReady } = useAuth();
   const router = useRouter();
+  const params = useSearchParams();
+  const returnTo = params.get("returnTo");
+  const target = safeReturnTo(returnTo, "/");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [fieldError, setFieldError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  function getReturnTo() {
-    const target = new URLSearchParams(window.location.search).get("returnTo");
-    return target?.startsWith("/") && !target.startsWith("//") ? target : "/movies/search";
-  }
+  const [busy, setBusy] = useState(false);
+  const emailRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (accessToken) {
-      router.replace(getReturnTo());
-    }
-  }, [accessToken, router]);
+    if (accessToken) router.replace(target);
+  }, [accessToken, router, target]);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    setLoading(true);
     setError(null);
+    setFieldError(null);
+    if (!email.trim() || !password) {
+      setFieldError("Enter your email and password.");
+      emailRef.current?.focus();
+      return;
+    }
+    setBusy(true);
     try {
       await login(email.trim(), password);
     } catch (err) {
-      if (err instanceof GatewayError && err.status === 401) {
-        setError("Invalid email or password.");
-      } else {
-        setError(err instanceof Error ? err.message : "Login failed");
-      }
+      setError(
+        err instanceof GatewayError && err.status === 401
+          ? "Email or password doesn't match"
+          : describeError(err, "Couldn't sign in. Try again."),
+      );
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
 
   return (
-    <div className="mx-auto max-w-md space-y-6">
-      <h1 className="text-2xl font-semibold">Sign in</h1>
-      {error ? (
-        <StatusMessage tone="error" title="Could not sign in" detail={error} />
-      ) : null}
-      <form
-        onSubmit={onSubmit}
-        className="space-y-4 rounded-xl border bg-white p-6"
-      >
-        <label className="block text-sm">
-          Email
-          <input
-            type="email"
-            required
-            className="mt-1 w-full rounded-lg border px-3 py-2"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </label>
-        <label className="block text-sm">
-          Password
-          <input
-            type="password"
-            required
-            className="mt-1 w-full rounded-lg border px-3 py-2"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
-        <button
-          type="submit"
-          disabled={loading || !isReady}
-          className="w-full rounded-lg bg-zinc-900 py-2 text-sm font-medium text-white disabled:opacity-50"
-        >
-          {loading ? "Signing in…" : "Sign in"}
-        </button>
-      </form>
-      <p className="text-sm text-zinc-600">
-        No account?{" "}
-        <Link className="text-blue-600 hover:underline" href="/register">
-          Register
-        </Link>
-      </p>
-    </div>
+    <>
+      <Hall kind="full" />
+      <div className="auth">
+        <div className="form">
+          <Lockup />
+          <h1 className="h1">Sign in</h1>
+          {returnTo ? <p className="meta">Then you&apos;ll go straight back.</p> : null}
+          <form onSubmit={onSubmit} noValidate>
+            <Field label="Email" error={fieldError}>
+              {(props) => (
+                <input
+                  {...props}
+                  ref={emailRef}
+                  className="input"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="Password">
+              {(props) => (
+                <input
+                  {...props}
+                  className="input"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              )}
+            </Field>
+            {error ? (
+              <Notice tone="err" title={error}>
+                Check both and try again.
+              </Notice>
+            ) : null}
+            <button className={`btn btn-primary btn-lg${busy ? " is-busy" : ""}`} type="submit" disabled={!isReady}>
+              {busy ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
+          <p className="alt">
+            New here?{" "}
+            <Link href={returnTo ? `/register?returnTo=${encodeURIComponent(returnTo)}` : "/register"}>
+              Create account
+            </Link>
+          </p>
+        </div>
+      </div>
+    </>
   );
 }

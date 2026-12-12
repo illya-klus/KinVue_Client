@@ -26,6 +26,8 @@ type AuthState = {
   accessToken: string | null;
   isAdmin: boolean;
   isReady: boolean;
+  /** True after an explicit Sign out (not after a lost session). */
+  signedOut: boolean;
 };
 
 type AuthContextValue = AuthState & {
@@ -46,9 +48,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     accessToken: null,
     isAdmin: false,
     isReady: false,
+    signedOut: false,
   });
 
-  const applyTokens = useCallback((accessToken: string | null) => {
+  const applyTokens = useCallback((accessToken: string | null, signedOut = false) => {
     writeTokens(accessToken);
     setState({
       accessToken,
@@ -56,6 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ? decodeJwtScopes(accessToken).includes("admin")
         : false,
       isReady: true,
+      signedOut: accessToken ? false : signedOut,
     });
   }, []);
 
@@ -127,7 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       invalidateSessionRefresh();
       clearTokens();
-      applyTokens(null);
+      applyTokens(null, true);
     }
   }, [applyTokens]);
 

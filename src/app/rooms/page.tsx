@@ -1,71 +1,66 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
 import { RequireAuth } from "@/components/auth/require-auth";
-import { StatusMessage } from "@/components/ui/status-message";
+import { Icon } from "@/components/ui/icons";
+import { EmptyState, Notice, StillSkeletons } from "@/components/ui/states";
+import { LiveTile } from "@/components/ui/tiles";
 import { listPublicRooms } from "@/lib/api/rooms";
-import type { PublicRoom } from "@/lib/types/domain";
+import { useLoad } from "@/lib/hooks/use-load";
+import { titleOf, useMovies } from "@/lib/hooks/use-movies";
 
 export default function RoomsPage() {
   return (
     <RequireAuth>
-      <RoomsContent />
+      <Rooms />
     </RequireAuth>
   );
 }
 
-function RoomsContent() {
-  const [rooms, setRooms] = useState<PublicRoom[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        setRooms(await listPublicRooms());
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not load public rooms");
-      }
-    })();
-  }, []);
-
-  if (error) {
-    return <StatusMessage tone="error" title="Rooms" detail={error} />;
-  }
-  if (!rooms) {
-    return <StatusMessage title="Loading rooms…" />;
-  }
-
+function Rooms() {
+  const rooms = useLoad((signal) => listPublicRooms(signal), [], { fallbackError: "Couldn't load rooms." });
+  const list = rooms.data ?? [];
+  const movies = useMovies(list.map((r) => r.movieId));
   return (
-    <section className="space-y-4">
-      <h1 className="text-2xl font-semibold">Public rooms</h1>
-      <p className="text-sm text-zinc-600">
-        Create a room from any{" "}
-        <Link href="/movies/search" className="text-blue-600">
-          movie detail
-        </Link>{" "}
-        page.
-      </p>
-      {rooms.length === 0 ? (
-        <StatusMessage tone="empty" title="No public rooms" />
-      ) : (
-        <ul className="space-y-2">
-          {rooms.map((room) => (
-            <li key={room.id} className="flex justify-between rounded-xl border bg-white px-4 py-3">
-              <div>
-                <p className="font-medium">Room {room.id}</p>
-                <p className="text-sm text-zinc-600">Movie {room.movieId}</p>
-              </div>
-              <Link
-                href={`/rooms/${room.id}`}
-                className="text-sm font-medium text-blue-600"
-              >
-                Join
-              </Link>
-            </li>
+    <div className="page">
+      <div className="ph">
+        <h1 className="h1">Live now</h1>
+        <Link className="btn btn-primary" href="/movies/search">
+          <Icon name="plus" />
+          New room
+        </Link>
+      </div>
+      {rooms.error ? (
+        <Notice
+          tone="err"
+          title={rooms.error}
+          actions={
+            <button type="button" className="btn btn-ghost btn-sm" onClick={rooms.reload}>
+              <Icon name="retry" />
+              Try again
+            </button>
+          }
+        />
+      ) : rooms.loading && !rooms.data ? (
+        <StillSkeletons label="Loading rooms" />
+      ) : list.length ? (
+        <ul className="grid live-grid">
+          {list.map((r) => (
+            <LiveTile key={r.id} roomId={r.id} movieId={r.movieId} title={titleOf(movies, r.movieId)} members={r.memberCount} />
           ))}
         </ul>
+      ) : (
+        <EmptyState
+          title="No rooms live"
+          action={
+            <Link className="btn btn-primary" href="/movies/search">
+              Find a film
+            </Link>
+          }
+        >
+          Open one from any film.
+        </EmptyState>
       )}
-    </section>
+    </div>
   );
 }

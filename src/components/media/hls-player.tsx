@@ -2,112 +2,133 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { requestMediaAccess } from "@/lib/api/movies";
-import { StatusMessage } from "@/components/ui/status-message";
+import { describeError } from "@/lib/gateway/errors";
+import { Icon } from "@/components/ui/icons";
+
+export type RoomPlayback = {
+  status: "PLAYING" | "PAUSED";
+  position: number;
+  updatedAt: string;
+  version: number;
+};
 
 type Props = {
   movieId: string;
-  className?: string;
-  roomPlayback?: {
-    status: "PLAYING" | "PAUSED";
-    position: number;
-    updatedAt: string;
-    version: number;
-  };
+  /** Room mode: the player follows the room clock and shows no native controls. */
+  roomPlayback?: RoomPlayback;
   roomSynced?: boolean;
+  /** Called with true while the browser blocks autoplay and a tap is needed. */
+  onNeedsGesture?: (needed: boolean) => void;
+  /** Called once the film's length is known from the media itself. */
+  onDuration?: (seconds: number) => void;
 };
 
-export function HlsPlayer({
-  movieId,
-  className,
-  roomPlayback,
-  roomSynced,
-}: Props) {
+/** Room clock: anchor position plus time elapsed since the anchor while playing. */
+export function livePosition(playback: Pick<RoomPlayback, "status" | "position" | "updatedAt">, now = Date.now()) {
+  if (playback.status !== "PLAYING") return playback.position;
+  const since = now - Date.parse(playback.updatedAt);
+  return playback.position + (Number.isFinite(since) ? Math.max(0, since) / 1000 : 0);
+}
+
+const DRIFT_TOLERANCE_S = 1;
+
+/**
+ * HLS (hls.js, or native HLS on Safari) behind short-lived media access.
+ * - Access is renewed 30 s before it expires; position and play state survive.
+ * - Fatal network/media errors get one automatic recovery, then a Reload action.
+ * - Everything (hls instance, timers, video src) is released on unmount.
+ */
+export function HlsPlayer({ movieId, roomPlayback, roomSynced, onNeedsGesture, onDuration }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [needsGesture, setNeedsGestureState] = useState(false);
   const [accessRevision, setAccessRevision] = useState(0);
-  const resumeRef = useRef<{
-    movieId: string;
-    position: number;
-    playing: boolean;
-  } | null>(null);
-  const [needsGesture, setNeedsGesture] = useState(false);
+  const resumeRef = useRef<{ movieId: string; position: number; playing: boolean } | null>(null);
   const playbackRef = useRef(roomPlayback);
   playbackRef.current = roomPlayback;
+  const gestureRef = useRef(onNeedsGesture);
+  gestureRef.current = onNeedsGesture;
+  const inRoom = Boolean(roomPlayback);
+
+  const setNeedsGesture = useCallback((value: boolean) => {
+    setNeedsGestureState(value);
+    gestureRef.current?.(value);
+  }, []);
+
   const applyRoomPlayback = useCallback(() => {
-    const video = videoRef.current,
-      playback = playbackRef.current;
+    const video = videoRef.current;
+    const playback = playbackRef.current;
     if (!video || !playback) return;
     if (!roomSynced) {
       video.pause();
       return;
     }
-    const position =
-      playback.position +
-      (playback.status === "PLAYING"
-        ? Math.max(0, Date.now() - Date.parse(playback.updatedAt)) / 1000
-        : 0);
-    if (video.readyState >= 1) video.currentTime = position;
+    const target = livePosition(playback);
+    if (video.readyState >= 1 && Math.abs(video.currentTime - target) > DRIFT_TOLERANCE_S) {
+      video.currentTime = target;
+    }
     if (playback.status === "PAUSED") {
       video.pause();
       setNeedsGesture(false);
-    } else
+    } else if (video.paused) {
       void video
         .play()
         .then(() => setNeedsGesture(false))
-        .catch(() => setNeedsGesture(true));
-  }, [roomSynced]);
+        .catch((err: unknown) => {
+          // NotAllowedError = autoplay policy; AbortError = superseded by a newer call.
+          if (err instanceof DOMException && err.name === "NotAllowedError") setNeedsGesture(true);
+        });
+    }
+  }, [roomSynced, setNeedsGesture]);
+
   useEffect(() => {
     applyRoomPlayback();
-  }, [
-    applyRoomPlayback,
-    roomPlayback?.version,
-    roomPlayback?.status,
-    roomPlayback?.position,
-    roomPlayback?.updatedAt,
-    roomSynced,
-  ]);
+  }, [applyRoomPlayback, roomPlayback?.version, roomPlayback?.status, roomPlayback?.position, roomPlayback?.updatedAt, roomSynced]);
 
   useEffect(() => {
     const video = videoRef.current;
     let destroyed = false;
     let renewal: ReturnType<typeof setTimeout> | undefined;
     let destroyHls: (() => void) | undefined;
+    setLoading(true);
+    setError(null);
+
     void (async () => {
-      setLoading(true);
-      setError(null);
       try {
         const access = await requestMediaAccess(movieId);
         const el = videoRef.current;
-        if (!el || destroyed) {
-          return;
-        }
+        if (!el || destroyed) return;
         if (access.expiresAt) {
           const delay = Date.parse(access.expiresAt) - Date.now() - 30_000;
-          if (delay <= 0 || !Number.isFinite(delay))
-            throw new Error("Media access has expired. Reopen the player.");
-          renewal = setTimeout(
-            () => setAccessRevision((value) => value + 1),
-            delay,
-          );
+          if (!Number.isFinite(delay) || delay <= 0) throw new Error("Media access expired before playback started.");
+          renewal = setTimeout(() => setAccessRevision((v) => v + 1), delay);
         }
         if (access.url.includes(".m3u8")) {
           const { default: Hls } = await import("hls.js");
           if (destroyed) return;
           if (Hls.isSupported()) {
             const hls = new Hls();
+            let recovered = false;
             hls.on(Hls.Events.ERROR, (_event, data) => {
-              if (data.fatal && !destroyed) {
-                clearTimeout(renewal);
-                hls.destroy();
-                destroyHls = undefined;
-                el.pause();
-                el.removeAttribute("src");
-                el.load();
-                setError(
-                  "Playback failed. Reopen the player to renew media access.",
-                );
+              if (!data.fatal || destroyed) return;
+              if (!recovered && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                recovered = true;
+                hls.startLoad();
+                return;
               }
+              if (!recovered && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                recovered = true;
+                hls.recoverMediaError();
+                return;
+              }
+              clearTimeout(renewal);
+              hls.destroy();
+              destroyHls = undefined;
+              el.pause();
+              el.removeAttribute("src");
+              el.load();
+              setError("The film didn't load");
             });
             hls.loadSource(access.url);
             hls.attachMedia(el);
@@ -117,24 +138,18 @@ export function HlsPlayer({
         }
         el.src = access.url;
       } catch (err) {
-        if (!destroyed) {
-          setError(err instanceof Error ? err.message : "Could not load media");
-        }
+        if (!destroyed) setError(describeError(err, "The film didn't load"));
       } finally {
-        if (!destroyed) {
-          setLoading(false);
-        }
+        if (!destroyed) setLoading(false);
       }
     })();
+
     return () => {
       destroyed = true;
       clearTimeout(renewal);
-      if (video)
-        resumeRef.current = {
-          movieId,
-          position: video.currentTime,
-          playing: !video.paused,
-        };
+      if (video && video.currentSrc) {
+        resumeRef.current = { movieId, position: video.currentTime, playing: !video.paused };
+      }
       destroyHls?.();
       if (video) {
         video.pause();
@@ -144,41 +159,87 @@ export function HlsPlayer({
     };
   }, [movieId, accessRevision]);
 
-  if (error) {
-    return <StatusMessage tone="error" title="Playback" detail={error} />;
+  function onLoadedMetadata() {
+    const duration = videoRef.current?.duration;
+    if (duration && Number.isFinite(duration)) onDuration?.(duration);
+    if (inRoom) {
+      applyRoomPlayback();
+      return;
+    }
+    const video = videoRef.current;
+    const resume = resumeRef.current;
+    if (video && resume?.movieId === movieId) {
+      video.currentTime = resume.position;
+      if (resume.playing) void video.play().catch(() => undefined);
+    }
+  }
+
+  const reload = () => {
+    setError(null);
+    setAccessRevision((v) => v + 1);
+  };
+
+  if (inRoom) {
+    return (
+      <>
+        <video ref={videoRef} className="video" playsInline onLoadedMetadata={onLoadedMetadata} />
+        {error ? (
+          <div className="centered">
+            <div className="in">
+              <Icon name="film" />
+              <h2>{error}</h2>
+              <p>The room keeps going. Reload to catch up.</p>
+              <button type="button" className="btn btn-primary" onClick={reload}>
+                <Icon name="retry" />
+                Reload film
+              </button>
+            </div>
+          </div>
+        ) : needsGesture && roomSynced ? (
+          <div className="centered">
+            <div className="in">
+              <Icon name="play" />
+              <h2>Tap to join playback</h2>
+              <button type="button" className="btn btn-primary btn-lg" onClick={applyRoomPlayback}>
+                <Icon name="play" />
+                Join
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </>
+    );
   }
 
   return (
-    <div className={className}>
-      {loading ? (
-        <p className="mb-2 text-sm text-zinc-600">Requesting media access…</p>
+    <div className="solo-box">
+      {error ? (
+        <div className="notice err" role="alert">
+          <Icon name="film" />
+          <div>
+            <b>{error}</b>
+            <div className="acts">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={reload}>
+                <Icon name="retry" />
+                Reload
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {loading && !error ? (
+        <p className="meta" role="status">
+          Getting the film ready…
+        </p>
       ) : null}
       <video
         ref={videoRef}
-        controls={!roomPlayback}
-        onLoadedMetadata={() => {
-          if (roomPlayback) applyRoomPlayback();
-          else if (resumeRef.current?.movieId === movieId) {
-            const video = videoRef.current;
-            if (video) {
-              video.currentTime = resumeRef.current.position;
-              if (resumeRef.current.playing)
-                void video.play().catch(() => undefined);
-            }
-          }
-        }}
-        className="w-full rounded-lg bg-black"
+        controls
         playsInline
+        aria-label="Film"
+        hidden={Boolean(error)}
+        onLoadedMetadata={onLoadedMetadata}
       />
-      {needsGesture && roomSynced ? (
-        <button
-          type="button"
-          onClick={applyRoomPlayback}
-          className="mt-2 rounded border px-3 py-1"
-        >
-          Enable playback
-        </button>
-      ) : null}
     </div>
   );
 }

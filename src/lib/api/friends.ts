@@ -3,22 +3,22 @@ import type { FriendRequestRow, FriendRow } from "@/lib/types/domain";
 
 export type Page<T> = { items: T[]; nextCursor: string | null };
 
-function fetchPage<T>(path: string, cursor?: string) {
+function fetchPage<T>(path: string, cursor?: string, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: "20" });
   if (cursor) params.set("cursor", cursor);
-  return gatewayFetch<Page<T>>(`${path}?${params}`);
+  return gatewayFetch<Page<T>>(`${path}?${params}`, { signal });
 }
 
-export function fetchFriends(cursor?: string) {
-  return fetchPage<FriendRow>("/api/friends", cursor);
+export function fetchFriends(cursor?: string, signal?: AbortSignal) {
+  return fetchPage<FriendRow>("/api/friends", cursor, signal);
 }
 
-export function fetchIncomingRequests(cursor?: string) {
-  return fetchPage<FriendRequestRow>("/api/friend-requests/incoming", cursor);
+export function fetchIncomingRequests(cursor?: string, signal?: AbortSignal) {
+  return fetchPage<FriendRequestRow>("/api/friend-requests/incoming", cursor, signal);
 }
 
-export function fetchOutgoingRequests(cursor?: string) {
-  return fetchPage<FriendRequestRow>("/api/friend-requests/outgoing", cursor);
+export function fetchOutgoingRequests(cursor?: string, signal?: AbortSignal) {
+  return fetchPage<FriendRequestRow>("/api/friend-requests/outgoing", cursor, signal);
 }
 
 export function sendFriendRequest(targetUserId: string) {

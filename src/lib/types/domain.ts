@@ -1,3 +1,5 @@
+/** Domain shapes as returned by the Gateway (checked against KinVue_Server dev). */
+
 export type UserProfile = {
   userId?: string;
   id?: string;
@@ -28,7 +30,7 @@ export type FriendRequestRow = {
   fromUserId: string;
   toUserId: string;
   status: string;
-  otherUser?: { username?: string; displayName?: string };
+  otherUser?: { userId?: string; username?: string; displayName?: string };
 };
 
 export type FriendRow = {
@@ -37,7 +39,18 @@ export type FriendRow = {
   displayName?: string;
 };
 
+export type PublicationStatus = "DRAFT" | "SCHEDULED" | "PUBLISHED";
+export type MediaStatus =
+  | "NONE"
+  | "UPLOADING"
+  | "UPLOAD_FAILED"
+  | "PROCESSING"
+  | "PROCESSING_FAILED"
+  | "READY"
+  | "ABANDONED";
+
 export type MovieSummary = {
+  /** Search documents carry both `id` and `movieId`; catalog views carry `movieId`. */
   id?: string;
   movieId?: string;
   title: string;
@@ -46,10 +59,14 @@ export type MovieSummary = {
   status?: string;
   posterKey?: string | null;
   durationSeconds?: number | null;
-  publicationStatus?: "DRAFT" | "SCHEDULED" | "PUBLISHED";
-  mediaStatus?: string;
+  publicationStatus?: PublicationStatus;
+  mediaStatus?: MediaStatus | string;
   publishAt?: string | null;
 };
+
+export function movieIdOf(movie: Pick<MovieSummary, "id" | "movieId">): string | undefined {
+  return movie.movieId ?? movie.id;
+}
 
 export type WatchlistItem = {
   posterKey?: string | null;

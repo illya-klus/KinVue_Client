@@ -1,92 +1,122 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useMemo, useState } from "react";
 import { RequireAuth } from "@/components/auth/require-auth";
-import { StatusMessage } from "@/components/ui/status-message";
+import { PageTabs } from "@/components/layout/page-tabs";
+import { PlanList } from "@/components/rooms/plan-list";
+import { Icon } from "@/components/ui/icons";
+import { Sheet } from "@/components/ui/sheet";
+import { EmptyState, Notice, RowSkeletons } from "@/components/ui/states";
+import { useToast } from "@/components/ui/toast";
 import { cancelScheduledRoom, listScheduledRooms, type ScheduledRoom } from "@/lib/api/rooms";
+import { describeError } from "@/lib/gateway/errors";
+import { nightLabel } from "@/lib/format";
+import { useLoad } from "@/lib/hooks/use-load";
+import { titleOf, useMovies } from "@/lib/hooks/use-movies";
 
 export default function ScheduledPage() {
   return (
     <RequireAuth>
-      <ScheduledContent />
+      <Planned />
     </RequireAuth>
   );
 }
 
-function ScheduledContent() {
-  const [items, setItems] = useState<ScheduledRoom[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+const ORDER = { SCHEDULED: 0, OPENED: 1, CANCELLED: 2 } as const;
 
-  const refresh = useCallback(async () => {
+function Planned() {
+  const toast = useToast();
+  const plans = useLoad((signal) => listScheduledRooms(signal), [], { fallbackError: "Couldn't load planned nights." });
+  const rows = useMemo(
+    () =>
+      [...(plans.data ?? [])].sort(
+        (a, b) => ORDER[a.status] - ORDER[b.status] || Date.parse(a.scheduledFor) - Date.parse(b.scheduledFor),
+      ),
+    [plans.data],
+  );
+  const movies = useMovies(rows.map((r) => r.movieId));
+  const [confirm, setConfirm] = useState<ScheduledRoom | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function cancel(row: ScheduledRoom) {
+    setBusy(true);
     try {
-      setItems(await listScheduledRooms());
-      setError(null);
+      await cancelScheduledRoom(row.scheduledRoomId);
+      plans.setData((list) =>
+        (list ?? []).map((r) => (r.scheduledRoomId === row.scheduledRoomId ? { ...r, status: "CANCELLED" } : r)),
+      );
+      setConfirm(null);
+      toast("Night cancelled");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load scheduled views");
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  async function cancel(scheduleId: string) {
-    setBusyId(scheduleId);
-    setError(null);
-    try {
-      await cancelScheduledRoom(scheduleId);
-      await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not cancel scheduled view");
+      toast(describeError(err, "Couldn't cancel it."), { error: true });
     } finally {
-      setBusyId(null);
+      setBusy(false);
     }
   }
 
-  if (error && items === null) {
-    return <StatusMessage tone="error" title="Scheduled views" detail={error} />;
-  }
-  if (items === null) return <StatusMessage title="Loading scheduled views…" />;
-
+  const upcoming = rows.filter((r) => r.status === "SCHEDULED").length;
   return (
-    <section className="space-y-4">
-      <header>
-        <h1 className="text-2xl font-semibold">Scheduled views</h1>
-        <p className="mt-1 text-sm text-zinc-600">Upcoming rooms you have scheduled.</p>
-      </header>
-      {error ? <StatusMessage tone="error" title="Scheduled views" detail={error} /> : null}
-      {items.length === 0 ? (
-        <StatusMessage tone="empty" title="No scheduled views" />
+    <div className="page">
+      <h1 className="h1" style={{ marginBottom: 20 }}>
+        Library
+      </h1>
+      <PageTabs
+        label="Library"
+        current="/scheduled"
+        tabs={[
+          { href: "/watchlist", label: "Saved" },
+          { href: "/scheduled", label: "Planned", count: plans.data ? upcoming : undefined },
+        ]}
+      />
+      {plans.error ? (
+        <Notice
+          tone="err"
+          title={plans.error}
+          actions={
+            <button type="button" className="btn btn-ghost btn-sm" onClick={plans.reload}>
+              <Icon name="retry" />
+              Try again
+            </button>
+          }
+        />
+      ) : plans.loading && !plans.data ? (
+        <RowSkeletons label="Loading planned nights" />
+      ) : rows.length ? (
+        <PlanList rows={rows} movies={movies} onCancel={setConfirm} />
       ) : (
-        <ul className="space-y-3">
-          {items.map((item) => (
-            <li key={item.scheduledRoomId} className="space-y-2 rounded-xl border bg-white p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="font-semibold">Movie {item.movieId}</h2>
-                  <p className="text-sm text-zinc-600">
-                    {new Date(item.scheduledFor).toLocaleString()} · {item.visibility.toLowerCase()} · {item.status.toLowerCase()}
-                  </p>
-                  <p className="text-sm text-zinc-600">
-                    {item.inviteeIds.length} invitee{item.inviteeIds.length === 1 ? "" : "s"}
-                  </p>
-                </div>
-                {item.status === "SCHEDULED" ? (
-                  <button
-                    type="button"
-                    disabled={busyId !== null}
-                    onClick={() => void cancel(item.scheduledRoomId)}
-                    className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm disabled:opacity-50"
-                  >
-                    {busyId === item.scheduledRoomId ? "Cancelling…" : "Cancel"}
-                  </button>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ul>
+        <EmptyState
+          title="No nights planned"
+          action={
+            <Link className="btn btn-primary" href="/movies/search">
+              Find a film
+            </Link>
+          }
+        >
+          Pick a film and choose Later.
+        </EmptyState>
       )}
-    </section>
+      {confirm ? (
+        <Sheet title="Cancel this night?" onClose={() => setConfirm(null)}>
+          <p className="meta">
+            {titleOf(movies, confirm.movieId)} · {nightLabel(confirm.scheduledFor).day}{" "}
+            {nightLabel(confirm.scheduledFor).time}
+          </p>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button
+              type="button"
+              className={`btn btn-danger${busy ? " is-busy" : ""}`}
+              disabled={busy}
+              onClick={() => void cancel(confirm)}
+            >
+              Cancel night
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => setConfirm(null)}>
+              Keep
+            </button>
+          </div>
+        </Sheet>
+      ) : null}
+    </div>
   );
 }

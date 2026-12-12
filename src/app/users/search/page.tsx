@@ -1,140 +1,220 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-import Link from "next/link";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { RequireAuth } from "@/components/auth/require-auth";
-import { StatusMessage } from "@/components/ui/status-message";
+import { PageTabs } from "@/components/layout/page-tabs";
+import { PersonRow } from "@/components/people/person-row";
+import { Icon } from "@/components/ui/icons";
+import { LoadMore } from "@/components/ui/load-more";
+import { EmptyState, Notice, RowSkeletons } from "@/components/ui/states";
+import { useToast } from "@/components/ui/toast";
+import { acceptFriendRequest, sendFriendRequest } from "@/lib/api/friends";
 import { searchUsers } from "@/lib/api/users";
-import { sendFriendRequest } from "@/lib/api/friends";
+import { describeError } from "@/lib/gateway/errors";
+import { usePeople } from "@/lib/people/people-context";
 import type { UserSearchHit } from "@/lib/types/domain";
 
 export default function UserSearchPage() {
   return (
     <RequireAuth>
-      <UserSearchContent />
+      <Find />
     </RequireAuth>
   );
 }
 
-function UserSearchContent() {
-  const [query, setQuery] = useState("");
+function Find() {
+  const toast = useToast();
+  const people = usePeople();
+  const [input, setInput] = useState("");
   const [submitted, setSubmitted] = useState("");
-  const [hits, setHits] = useState<UserSearchHit[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [hits, setHits] = useState<UserSearchHit[] | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [sent, setSent] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [sent, setSent] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const seq = useRef(0);
 
-  async function onSearch(event: FormEvent) {
-    event.preventDefault();
-    if (loading) return;
-    const q = query.trim();
-    if (q.length < 2) {
-      setError("Enter at least 2 characters.");
-      return;
-    }
-    await load(q);
-  }
+  useEffect(() => inputRef.current?.focus(), []);
 
-  async function load(q: string, cursor?: string) {
-    if (!cursor) {
-      setSubmitted(q);
-      setHits([]);
-      setNextCursor(null);
-    }
+  async function load(query: string, from?: string) {
+    const mine = ++seq.current;
     setLoading(true);
     setError(null);
     try {
-      const data = await searchUsers(q, cursor);
-      setHits((previous) =>
-        cursor ? [...previous, ...data.items] : data.items,
-      );
-      setNextCursor(data.nextCursor ?? null);
+      const data = await searchUsers(query, from);
+      if (mine !== seq.current) return;
+      setHits((current) => (from ? [...(current ?? []), ...data.items] : data.items));
+      setCursor(data.nextCursor ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Search failed");
+      if (mine === seq.current) setError(describeError(err, "People search isn't responding."));
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   }
 
-  async function onSend(targetUserId: string) {
-    try {
-      await sendFriendRequest(targetUserId);
-      setSent((s) => ({ ...s, [targetUserId]: true }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send request");
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    const query = input.trim();
+    if (query.length < 2) {
+      setFieldError("At least 2 characters");
+      inputRef.current?.focus();
+      return;
     }
+    setFieldError(null);
+    setSubmitted(query);
+    setHits(null);
+    void load(query);
+  }
+
+  async function add(hit: UserSearchHit) {
+    setBusy(hit.userId);
+    try {
+      await sendFriendRequest(hit.userId);
+      setSent((s) => new Set(s).add(hit.userId));
+      toast(`Request sent to ${hit.displayName || hit.username}`);
+      void people.refresh();
+    } catch (err) {
+      toast(describeError(err, "Couldn't send the request."), { error: true });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function accept(requestId: string, name: string) {
+    setBusy(requestId);
+    try {
+      await acceptFriendRequest(requestId);
+      toast(`You and ${name} are friends`);
+      await people.refresh();
+    } catch (err) {
+      toast(describeError(err, "That didn't work. Try again."), { error: true });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function action(hit: UserSearchHit) {
+    const name = hit.displayName || hit.username;
+    if (hit.userId === people.meId) return <span className="pill"><i />You</span>;
+    if (people.friends.some((f) => f.userId === hit.userId))
+      return (
+        <span className="pill ok">
+          <i />
+          Friend
+        </span>
+      );
+    const incoming = people.incoming.find((r) => r.fromUserId === hit.userId);
+    if (incoming)
+      return (
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          disabled={busy !== null}
+          onClick={() => void accept(incoming.id, name)}
+        >
+          Accept
+        </button>
+      );
+    if (sent.has(hit.userId) || people.outgoing.some((r) => r.toUserId === hit.userId))
+      return (
+        <span className="pill warn">
+          <i />
+          Sent
+        </span>
+      );
+    return (
+      <button
+        type="button"
+        className="ibtn solid"
+        aria-label={`Add ${name}`}
+        data-tip="Add friend"
+        disabled={busy !== null}
+        onClick={() => void add(hit)}
+      >
+        <Icon name="plus" />
+      </button>
+    );
   }
 
   return (
-    <section className="space-y-6">
-      <h1 className="text-2xl font-semibold">Find people</h1>
-      <form onSubmit={onSearch} className="flex gap-2">
+    <div className="page" style={{ maxWidth: 820 }}>
+      <h1 className="h1" style={{ marginBottom: 20 }}>
+        People
+      </h1>
+      <PageTabs
+        label="People"
+        current="/users/search"
+        tabs={[
+          { href: "/friends", label: "Friends" },
+          { href: "/friends?tab=requests", label: "Requests" },
+          { href: "/users/search", label: "Find" },
+        ]}
+      />
+      <form role="search" onSubmit={onSubmit} noValidate style={{ display: "flex", gap: 8, marginBottom: 6 }}>
+        <label htmlFor="uq" className="sr">
+          Name or username
+        </label>
         <input
-          className="min-w-[12rem] flex-1 rounded-lg border px-3 py-2 text-sm"
-          placeholder="Username or display name"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          ref={inputRef}
+          id="uq"
+          className="input"
+          placeholder="Name or username"
+          autoComplete="off"
+          maxLength={100}
+          aria-invalid={fieldError ? true : undefined}
+          aria-describedby={fieldError ? "uq-err" : undefined}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
         />
-        <button
-          type="submit"
-          className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white"
-          disabled={loading}
-        >
-          Search
+        <button type="submit" className="ibtn solid" style={{ width: 52, height: 52, flex: "none" }} aria-label="Search people">
+          <Icon name="search" />
         </button>
       </form>
-      {error ? (
-        <StatusMessage tone="error" title="Search" detail={error} />
+      {fieldError ? (
+        <p className="error" id="uq-err" role="alert">
+          <Icon name="alert" />
+          {fieldError}
+        </p>
       ) : null}
-      {submitted && hits.length === 0 && !loading && !error ? (
-        <StatusMessage
-          tone="empty"
-          title="No users"
-          detail={`No matches for “${submitted}”.`}
-        />
-      ) : null}
-      <ul className="space-y-2">
-        {hits.map((hit) => (
-          <li
-            key={hit.userId}
-            className="flex items-center justify-between rounded-xl border bg-white px-4 py-3"
-          >
-            <div>
-              <p className="font-medium">{hit.displayName}</p>
-              <p className="text-sm text-zinc-600">@{hit.username}</p>
-            </div>
-            {sent[hit.userId] ? (
-              <span className="text-sm text-zinc-500">Request sent</span>
-            ) : (
-              <button
-                type="button"
-                className="text-sm font-medium text-blue-600"
-                onClick={() => void onSend(hit.userId)}
-              >
-                Add friend
+      <div aria-live="polite" style={{ marginTop: 12 }}>
+        {error && !hits ? (
+          <Notice
+            tone="err"
+            title={error}
+            actions={
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load(submitted)}>
+                <Icon name="retry" />
+                Try again
               </button>
-            )}
-          </li>
-        ))}
-      </ul>
-      {nextCursor ? (
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void load(submitted, nextCursor)}
-          className="rounded-lg border px-3 py-1 text-sm"
-        >
-          Load more
-        </button>
-      ) : null}
-      <p className="text-sm text-zinc-600">
-        Manage requests on{" "}
-        <Link className="text-blue-600 hover:underline" href="/friends">
-          Friends
-        </Link>
-        .
-      </p>
-    </section>
+            }
+          />
+        ) : loading && !hits ? (
+          <RowSkeletons label="Searching" />
+        ) : hits && !hits.length ? (
+          <EmptyState title={`No one called “${submitted}”`} />
+        ) : hits ? (
+          <>
+            <ul className="list">
+              {hits.map((hit) => (
+                <PersonRow key={hit.userId} id={hit.userId} name={hit.displayName || hit.username} username={hit.username}>
+                  {action(hit)}
+                </PersonRow>
+              ))}
+            </ul>
+            <LoadMore
+              page={{
+                hasMore: Boolean(cursor),
+                loading,
+                error: hits.length ? error : null,
+                more: () => cursor && load(submitted, cursor),
+              }}
+            />
+          </>
+        ) : null}
+      </div>
+    </div>
   );
 }

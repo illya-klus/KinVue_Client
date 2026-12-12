@@ -19,6 +19,6 @@ for (const name of journeys) {
       test.skip();
     }
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "KinVue" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "KinVue", exact: true }).first()).toBeVisible();
   });
 }

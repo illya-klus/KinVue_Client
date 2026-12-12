@@ -28,6 +28,9 @@ test("solo playback requests media access and stops on navigation", async ({ pag
 
   await page.goto("/movies/movie-1");
   await expect(page.getByRole("heading", { name: "Solo test movie" })).toBeVisible();
+  // Media access is requested only when the person chooses to watch.
+  expect(mediaAccessRequests).toEqual([]);
+  await page.getByRole("button", { name: "Watch alone" }).click();
   await expect.poll(() => mediaAccessRequests.length).toBeGreaterThan(0);
   expect(mediaAccessAuthorization).toBe("Bearer test-token");
   await expect(page.locator("video")).toHaveAttribute("src", mediaUrl);
@@ -38,7 +41,7 @@ test("solo playback requests media access and stops on navigation", async ({ pag
   );
   expect(roomSockets).toEqual([]);
 
-  await page.getByRole("link", { name: "Movies" }).click();
+  await page.getByRole("link", { name: "Search", exact: true }).click();
   await expect(page).toHaveURL(/\/movies\/search$/);
   await expect(page.locator("video")).toHaveCount(0);
   expect(roomSockets).toEqual([]);
