@@ -263,6 +263,25 @@ test("opening a room from the film sheet does not leave the skip link on screen 
   const top = await skip.evaluate((el) => el.getBoundingClientRect().bottom);
   expect(top).toBeLessThanOrEqual(0);
 });
+test("reaction announcements use a named log region, not a bare div with aria-label (N2)", async ({
+  page,
+}) => {
+  const { sockets } = await setup(page);
+  sockets[0].send(JSON.stringify(sync()));
+  const log = page.getByRole("log", { name: "Recent reactions" });
+  await expect(log).toHaveAttribute("aria-live", "polite");
+  sockets[0].send(
+    JSON.stringify({
+      type: "chat.reaction_created",
+      roomId,
+      reactionId: "11111111-1111-4111-8111-111111111111",
+      userId: "22222222-2222-4222-8222-222222222222",
+      emoji: "fire",
+      createdAt: new Date().toISOString(),
+    }),
+  );
+  await expect(log).toContainText("reacted");
+});
 test("on a 390 px phone every top-bar control stays on screen (regression)", async ({
   page,
 }) => {

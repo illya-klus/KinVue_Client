@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { fetchFriends, fetchIncomingRequests, fetchOutgoingRequests } from "@/lib/api/friends";
 import { fetchProfile } from "@/lib/api/users";
 import { useAuth } from "@/lib/auth/auth-context";
-import { requestNotificationsRefresh } from "@/lib/notifications/notifications-context";
+import { PEOPLE_CHANGED_EVENT, requestNotificationsRefresh } from "@/lib/notifications/notifications-context";
 import type { FriendRequestRow, FriendRow, UserProfile } from "@/lib/types/domain";
 import type { Person } from "@/components/ui/avatar";
 
@@ -80,8 +80,30 @@ export function PeopleProvider({ children }: { children: ReactNode }) {
       return;
     }
     const controller = new AbortController();
-    void load(controller.signal).catch(() => undefined);
-    return () => controller.abort();
+    // One load at a time; changes announced meanwhile cause one more load.
+    let running: Promise<void> | null = null;
+    let again = false;
+    const run = () => {
+      if (running) {
+        again = true;
+        return;
+      }
+      running = load(controller.signal)
+        .catch(() => undefined)
+        .finally(() => {
+          running = null;
+          if (again && !controller.signal.aborted) {
+            again = false;
+            run();
+          }
+        });
+    };
+    run();
+    window.addEventListener(PEOPLE_CHANGED_EVENT, run);
+    return () => {
+      window.removeEventListener(PEOPLE_CHANGED_EVENT, run);
+      controller.abort();
+    };
   }, [signedIn, load]);
 
   const directory = useMemo(() => {

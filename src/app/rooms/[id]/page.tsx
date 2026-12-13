@@ -732,7 +732,8 @@ function ReactionAnnouncer({ reactions, meId }: { reactions: RoomSyncState["reac
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [latest?.reactionId]);
   return (
-    <div className="sr" aria-live="polite" aria-label="Recent reactions">
+    // role="log" may carry a name (axe aria-prohibited-attr on a plain div).
+    <div className="sr" role="log" aria-live="polite" aria-label="Recent reactions">
       {text}
     </div>
   );

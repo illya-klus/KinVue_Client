@@ -20,6 +20,10 @@ const MAX_BACKOFF_MS = 60_000;
 /** Focus/visibility within this gap after a fetch does not fetch again. */
 const MIN_GAP_MS = 2_000;
 const REFRESH_EVENT = "kinvue:notifications-refresh";
+/** People (friends, requests, names) changed: PeopleProvider refetches once. */
+export const PEOPLE_CHANGED_EVENT = "kinvue:people-changed";
+/** Server notification types that mean the friends/requests lists changed. */
+const PEOPLE_TYPES = new Set(["FRIEND_REQUEST_CREATED", "FRIEND_REQUEST_ACCEPTED", "ROOM_INVITED"]);
 
 /**
  * Ask the bell to refetch now, e.g. after a friend action. Providers higher in
@@ -45,6 +49,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const again = useRef(false);
   const lastStart = useRef(0);
   const failures = useRef(0);
+  const seen = useRef<Set<string> | null>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
@@ -62,6 +67,13 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     listNotifications(controller.signal)
       .then((page) => {
         if (controller.signal.aborted) return;
+        // N1: a request or invite that arrives by polling needs fresh
+        // incoming/friends (Accept buttons, sender names). The first page is
+        // covered by PeopleProvider's own initial load.
+        const known = seen.current;
+        if (known && page.items.some((n) => !known.has(n.id) && PEOPLE_TYPES.has(n.type)))
+          window.dispatchEvent(new Event(PEOPLE_CHANGED_EVENT));
+        seen.current = new Set(page.items.map((n) => n.id));
         setItems(page.items);
         setUnreadTotal(page.unreadCount);
         setError(null);
@@ -88,6 +100,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     };
     if (!signedIn) {
       stop();
+      seen.current = null;
       setItems([]);
       setUnreadTotal(null);
       setError(null);
