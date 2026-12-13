@@ -52,3 +52,36 @@ test("password login restores the signed-in state and keeps refresh in an HttpOn
     )
     .toEqual({ session: null, access: null });
 });
+
+test("sign-in errors give the right next step: 401 says check the fields, 429 says wait", async ({
+  page,
+}) => {
+  await page.route(api + "/auth/refresh", (route) =>
+    route.fulfill({ status: 401, json: { message: "No session" } }),
+  );
+  let status = 401;
+  await page.route(api + "/auth/login", (route) =>
+    route.fulfill({
+      status,
+      json:
+        status === 429
+          ? { statusCode: 429, error: "RATE_LIMITED", message: "Too many requests." }
+          : { message: "Invalid credentials" },
+    }),
+  );
+
+  await page.goto("/login");
+  await page.getByLabel("Email").fill("alice@example.test");
+  await page.getByLabel("Password").fill("wrong-password-1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const notice = page.getByRole("alert").filter({ hasText: /match|attempts/ });
+  await expect(notice).toContainText("Email or password doesn't match");
+  await expect(notice).toContainText("Check both and try again.");
+
+  // Rate limited: the fields are not the problem, so no "check both" hint.
+  status = 429;
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(notice).toContainText("Too many attempts. Wait a moment and try again.");
+  await expect(notice).not.toContainText("Check both");
+  await expect(page).toHaveURL(/\/login$/);
+});

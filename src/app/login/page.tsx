@@ -29,6 +29,7 @@ function Login() {
   const [password, setPassword] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [credentialsMismatch, setCredentialsMismatch] = useState(false);
   const [busy, setBusy] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
 
@@ -49,8 +50,10 @@ function Login() {
     try {
       await login(email.trim(), password);
     } catch (err) {
+      const mismatch = err instanceof GatewayError && err.status === 401;
+      setCredentialsMismatch(mismatch);
       setError(
-        err instanceof GatewayError && err.status === 401
+        mismatch
           ? "Email or password doesn't match"
           : describeError(err, "Couldn't sign in. Try again."),
       );
@@ -95,7 +98,8 @@ function Login() {
             </Field>
             {error ? (
               <Notice tone="err" title={error}>
-                Check both and try again.
+                {/* Only a mismatch is fixed by the fields; 429/5xx/offline are not. */}
+                {credentialsMismatch ? "Check both and try again." : null}
               </Notice>
             ) : null}
             <button className={`btn btn-primary btn-lg${busy ? " is-busy" : ""}`} type="submit" disabled={!isReady}>
