@@ -27,13 +27,14 @@ export function avatarColor(id: string): string {
 }
 
 export function initialsOf(name: string): string {
+  // First letter or digit of each word; emoji are skipped and whole code
+  // points are kept, so "Олена 🎬" gives "О", not half a surrogate pair.
   const letters = name
     .trim()
     .split(/[\s_.-]+/)
-    .filter(Boolean)
-    .map((part) => Array.from(part)[0] ?? "")
+    .map((part) => Array.from(part).find((ch) => /[\p{L}\p{N}]/u.test(ch)) ?? "")
     .join("");
-  return (letters || "?").slice(0, 2).toUpperCase();
+  return (Array.from(letters).slice(0, 2).join("") || "?").toUpperCase();
 }
 
 /** 0:00 / 1:02:03 clock for film positions. */

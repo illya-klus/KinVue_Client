@@ -32,14 +32,15 @@ test("account button and live tiles say what they show; logo keeps its target at
 }) => {
   await page.route(api + "/auth/refresh", (r) => r.fulfill({ json: { accessToken: "test-token" } }));
   await page.route(api + "/users/me", (r) =>
-    r.fulfill({ json: { userId: "u-1", username: "olena_k", displayName: "Олена Коваль" } }),
+    r.fulfill({ json: { userId: "u-1", username: "olena_k", displayName: "Олена 🎬 Коваль" } }),
   );
   await page.route(api + "/friends?**", (r) => r.fulfill({ json: { items: [], nextCursor: null } }));
   await page.route(api + "/users/search?**", (r) => r.fulfill({ json: { items: [], nextCursor: null } }));
   await page.goto("/users/search");
   const account = page.getByRole("button", { name: "Account, ОК" });
   await expect(account).toBeVisible();
-  await expect(account).toContainText("ОК");
+  // Emoji are not initials and never get cut in half (surrogate pairs).
+  await expect(account).toHaveText("ОК");
 
   const logo = page.getByRole("link", { name: "KinVue home" }).last();
   const box = await logo.boundingBox();
