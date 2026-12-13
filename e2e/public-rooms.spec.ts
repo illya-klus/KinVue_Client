@@ -36,7 +36,8 @@ test("public room list shows only API results and joins the selected room", asyn
 
   await page.goto("/rooms");
   await expect(page.getByRole("heading", { name: "Live now" })).toBeVisible();
-  const join = page.getByRole("link", { name: "Join Night of the Test, 2 of 20 seats" });
+  const join = page.getByRole("link", { name: "Join Live Night of the Test" });
+  await expect(join).toHaveAccessibleDescription("2 of 20 seats");
   await expect(join).toHaveAttribute("href", `/rooms/${publicRoomId}`);
   await expect(page.getByRole("listitem")).toHaveCount(1);
   // The film is named; room and film ids never appear.

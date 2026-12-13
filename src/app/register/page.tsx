@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, Suspense, useState } from "react";
+import { FormEvent, Suspense, useEffect, useState } from "react";
 import { Lockup } from "@/components/brand/logo";
 import { Field } from "@/components/ui/field";
 import { Hall } from "@/components/ui/hall";
@@ -16,6 +16,19 @@ type Key = "email" | "username" | "displayName" | "password" | "confirm";
 
 const USERNAME = /^[a-z0-9_]{3,30}$/;
 
+const TAKEN = {
+  email: "That email is already registered.",
+  username: "That username is already taken.",
+} as const;
+
+/** Auth sends 409 with a stable reason (EMAIL_TAKEN / USERNAME_TAKEN). */
+function takenField(err: unknown): keyof typeof TAKEN | null {
+  if (!(err instanceof GatewayError) || err.status !== 409) return null;
+  if (err.body?.reason === "EMAIL_TAKEN") return "email";
+  if (err.body?.reason === "USERNAME_TAKEN") return "username";
+  return null;
+}
+
 export default function RegisterPage() {
   return (
     <Suspense>
@@ -25,10 +38,11 @@ export default function RegisterPage() {
 }
 
 function Register() {
-  const { register } = useAuth();
+  const { register, login, accessToken } = useAuth();
   const router = useRouter();
   const toast = useToast();
   const returnTo = useSearchParams().get("returnTo");
+  const target = safeReturnTo(returnTo, "/");
   const [form, setForm] = useState<Record<Key, string>>({
     email: "",
     username: "",
@@ -39,6 +53,12 @@ function Register() {
   const [errors, setErrors] = useState<Partial<Record<Key, string>>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Signed in (after the automatic sign-in below, or opened later via Back):
+  // this page has nothing to offer, go to Home or the returnTo target.
+  useEffect(() => {
+    if (accessToken) router.replace(target);
+  }, [accessToken, router, target]);
 
   const set = (key: Key) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -65,27 +85,36 @@ function Register() {
       event.currentTarget.querySelector<HTMLInputElement>(`[name="${firstInvalid}"]`)?.focus();
       return;
     }
+    const formEl = event.currentTarget;
+    const email = form.email.trim();
     setBusy(true);
     try {
       await register({
-        email: form.email.trim(),
+        email,
         username: form.username.trim().toLowerCase(),
         displayName: form.displayName.trim(),
         password: form.password,
       });
-      toast("Account created. Sign in to continue.");
-      router.push(returnTo ? `/login?returnTo=${encodeURIComponent(safeReturnTo(returnTo))}` : "/login");
     } catch (err) {
-      if (err instanceof GatewayError && err.status === 409) {
-        // Auth answers 409 with "Username is already taken" / "Email is already registered".
-        const said = `${err.body?.code ?? ""} ${err.message}`.toLowerCase();
-        if (said.includes("username")) setErrors({ username: "That username is already taken." });
-        else if (said.includes("email")) setErrors({ email: "That email is already registered." });
-        else setError("That email or username is already taken.");
+      const taken = takenField(err);
+      if (taken) {
+        setErrors({ [taken]: TAKEN[taken] });
+        formEl.querySelector<HTMLInputElement>(`[name="${taken}"]`)?.focus();
+      } else if (err instanceof GatewayError && err.status === 409) {
+        setError("That email or username is already taken.");
       } else {
         setError(describeError(err, "Couldn't create the account. Try again."));
       }
-    } finally {
+      setBusy(false);
+      return;
+    }
+    // D3: sign in with the same credentials through the normal login, so the
+    // session uses the one cookie contract. Success redirects via the effect.
+    try {
+      await login(email, form.password);
+    } catch {
+      toast("Account created. Sign in to continue.");
+      router.push(returnTo ? `/login?returnTo=${encodeURIComponent(target)}` : "/login");
       setBusy(false);
     }
   }

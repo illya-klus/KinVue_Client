@@ -14,10 +14,14 @@ export type NotificationItem = {
   createdAt: string;
 };
 
+/** Newest page (server caps it at 50) plus the unread total across all of them. */
 export function listNotifications(signal?: AbortSignal) {
-  return gatewayFetch<{ items: NotificationItem[] }>("/api/notifications", { signal }).then(
-    (data) => data.items ?? [],
-  );
+  return gatewayFetch<{ items?: NotificationItem[]; unreadCount?: number }>("/api/notifications", {
+    signal,
+  }).then((data) => ({
+    items: data.items ?? [],
+    unreadCount: typeof data.unreadCount === "number" ? data.unreadCount : null,
+  }));
 }
 
 export function markNotificationRead(id: string) {

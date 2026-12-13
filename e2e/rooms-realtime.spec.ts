@@ -14,7 +14,11 @@ const sync = (role = "OWNER", version = 0) => ({
   updatedAt: new Date().toISOString(),
   version,
 });
-async function setup(page: Page, title = "Fixture film") {
+async function setup(
+  page: Page,
+  title = "Fixture film",
+  visibility: "PUBLIC" | "PRIVATE" = "PUBLIC",
+) {
   const sockets: WebSocketRoute[] = [],
     sent: Record<string, unknown>[] = [];
   await page.route(api + "/auth/refresh", (r) =>
@@ -29,7 +33,7 @@ async function setup(page: Page, title = "Fixture film") {
         roomId,
         ownerId: userId,
         currentUserRole: "OWNER",
-        visibility: "PUBLIC",
+        visibility,
         members: [],
       },
     }),
@@ -209,6 +213,55 @@ test("heartbeat follows 30 seconds and leaving stops participation", async ({
   await expect(page.getByRole("heading", { name: "You left the room" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Back to rooms" })).toBeVisible();
   expect(sent.at(-1)).toMatchObject({ type: "room.leave", roomId });
+});
+test("leaving a private room asks first and says the invite link is needed again (D5)", async ({
+  page,
+}) => {
+  const { sockets, sent } = await setup(page, "Fixture film", "PRIVATE");
+  sockets[0].send(JSON.stringify(sync()));
+  await page.getByRole("button", { name: "Room menu" }).click();
+  const menu = page.getByRole("dialog", { name: "Room" });
+  await menu.getByRole("button", { name: "Leave room" }).click();
+  await expect(menu).toContainText("you'll need the invite link again");
+  expect(sent.some((event) => event.type === "room.leave")).toBe(false);
+
+  await menu.getByRole("button", { name: "Stay" }).click();
+  await expect(menu).toHaveCount(0);
+  expect(sent.some((event) => event.type === "room.leave")).toBe(false);
+
+  await page.getByRole("button", { name: "Room menu" }).click();
+  await menu.getByRole("button", { name: "Leave room" }).click();
+  await menu.getByRole("button", { name: "Leave anyway" }).click();
+  await expect(page.getByRole("heading", { name: "You left the room" })).toBeVisible();
+  expect(sent.at(-1)).toMatchObject({ type: "room.leave", roomId });
+});
+test("opening a room from the film sheet does not leave the skip link on screen (D10)", async ({
+  page,
+}) => {
+  await page.route(api + "/auth/refresh", (r) => r.fulfill({ json: { accessToken: "room-test-token" } }));
+  await page.route(api + "/notifications**", (r) => r.fulfill({ json: { items: [] } }));
+  await page.route(api + "/movies/fixture", (r) =>
+    r.fulfill({ json: { movieId: "fixture", title: "Fixture film", durationSeconds: 600, status: "PUBLISHED" } }),
+  );
+  await page.route(api + "/movies/fixture/media-access", (r) =>
+    r.fulfill({ status: 503, json: { message: "No media in fixtures" } }),
+  );
+  await page.route(api + "/rooms", (r) => r.fulfill({ status: 201, json: { id: roomId } }));
+  await page.route(api + "/rooms/" + roomId + "/members", (r) =>
+    r.fulfill({
+      json: { roomId, movieId: "fixture", ownerId: userId, currentUserRole: "OWNER", visibility: "PRIVATE", members: [] },
+    }),
+  );
+  await page.routeWebSocket("ws://localhost:4014/rooms**", () => undefined);
+  await page.goto("/movies/fixture?start=1");
+  const sheet = page.getByRole("dialog", { name: "Watch together" });
+  await sheet.getByRole("button", { name: "Open the room" }).click();
+  await expect(page).toHaveURL(new RegExp(`/rooms/${roomId}$`));
+  await expect(page.getByRole("button", { name: "Room menu" })).toBeVisible();
+  const skip = page.getByRole("link", { name: "Skip to chat" });
+  await expect(skip).not.toBeFocused();
+  const top = await skip.evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(top).toBeLessThanOrEqual(0);
 });
 test("on a 390 px phone every top-bar control stays on screen (regression)", async ({
   page,

@@ -238,18 +238,22 @@ export function InviteSheet({ room, onClose }: { room: RoomMembersResponse; onCl
 export function RoomMenuSheet({
   roomId,
   canClose,
+  privateRoom,
   onLeave,
   onClosed,
   onClose,
 }: {
   roomId: string;
   canClose: boolean;
+  /** Leaving a private room cannot be undone without a new invite (D5). */
+  privateRoom: boolean;
   onLeave: () => void;
   onClosed: () => void;
   onClose: () => void;
 }) {
   const toast = useToast();
   const [confirm, setConfirm] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -281,9 +285,23 @@ export function RoomMenuSheet({
             </button>
           </div>
         </>
+      ) : confirmLeave ? (
+        <>
+          <p className="meta">
+            This room is private. To come back, you&apos;ll need the invite link again or a new invite from the host.
+          </p>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button type="button" className="btn btn-danger" onClick={onLeave}>
+              Leave anyway
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={onClose}>
+              Stay
+            </button>
+          </div>
+        </>
       ) : (
         <div className="menu-list">
-          <button type="button" onClick={onLeave}>
+          <button type="button" onClick={privateRoom ? () => setConfirmLeave(true) : onLeave}>
             <Icon name="logout" />
             Leave room
           </button>

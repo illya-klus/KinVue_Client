@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useAuth } from "@/lib/auth/auth-context";
 import { useOnline } from "@/lib/hooks/use-online";
+import { initialsOf } from "@/lib/format";
 import { useNotifications } from "@/lib/notifications/notifications-context";
 import { usePeople } from "@/lib/people/people-context";
 import { Mark } from "@/components/brand/logo";
@@ -172,7 +173,8 @@ function MeButton({ expanded, onToggle }: { expanded: boolean; onToggle: (el: HT
       className="avbtn"
       aria-haspopup="menu"
       aria-expanded={expanded}
-      aria-label="Account"
+      // WCAG 2.5.3: the name contains the visible initials.
+      aria-label={`Account, ${initialsOf(name)}`}
       data-tip="Account"
       onClick={(e) => onToggle(e.currentTarget)}
     >

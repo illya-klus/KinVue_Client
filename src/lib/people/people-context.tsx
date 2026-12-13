@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { fetchFriends, fetchIncomingRequests, fetchOutgoingRequests } from "@/lib/api/friends";
 import { fetchProfile } from "@/lib/api/users";
 import { useAuth } from "@/lib/auth/auth-context";
+import { requestNotificationsRefresh } from "@/lib/notifications/notifications-context";
 import type { FriendRequestRow, FriendRow, UserProfile } from "@/lib/types/domain";
 import type { Person } from "@/components/ui/avatar";
 
@@ -110,7 +111,11 @@ export function PeopleProvider({ children }: { children: ReactNode }) {
         const hit = userId ? directory.get(userId) : undefined;
         return { id: userId ?? "unknown", name: hit?.name ?? "Guest", avatarUrl: hit?.avatarUrl };
       },
-      refresh: () => load(),
+      // Friend actions change notifications too (request handled / accepted).
+      refresh: () => {
+        requestNotificationsRefresh();
+        return load();
+      },
       setMe,
     };
   }, [me, friends, incoming, outgoing, ready, directory, load]);

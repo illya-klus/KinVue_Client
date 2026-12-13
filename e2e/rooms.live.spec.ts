@@ -490,7 +490,7 @@ test.describe("Live Rooms journeys through Gateway and Rooms (KIN-268/272/275/27
         friendPage.getByRole("heading", { name: "Live now" }),
       ).toBeVisible();
       const roomTile = friendPage
-        .getByRole("link", { name: new RegExp(`^Join ${movieTitle}`) })
+        .getByRole("link", { name: new RegExp(`^Join Live ${movieTitle}`) })
         .and(friendPage.locator(`[href="/rooms/${publicRoomId}"]`));
       await expect(roomTile).toBeVisible({ timeout: 30_000 });
       await roomTile.click();

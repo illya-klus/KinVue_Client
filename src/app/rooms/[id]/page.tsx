@@ -205,7 +205,10 @@ function Room() {
   }
 
   return (
-    <>
+    // Next's router focuses the first node of a new page; a focusable skip
+    // link there showed "Skip to chat" after opening a room (QA D10). This
+    // wrapper takes that focus() as a no-op and does not change layout.
+    <div className="contents">
       <a className="skip" href="#chat-input">
         Skip to chat
       </a>
@@ -386,6 +389,7 @@ function Room() {
         <RoomMenuSheet
           roomId={id}
           canClose={room?.currentUserRole === "OWNER"}
+          privateRoom={room?.visibility !== "PUBLIC"}
           onLeave={() => {
             setSheet(null);
             leave();
@@ -397,7 +401,7 @@ function Room() {
           onClose={() => setSheet(null)}
         />
       ) : null}
-    </>
+    </div>
   );
 }
 

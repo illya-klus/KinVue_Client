@@ -59,19 +59,27 @@ export function LiveTile({
   title: string;
   members?: number;
 }) {
-  const seats = typeof members === "number" ? `, ${members} of 20 seats` : "";
+  const seats = typeof members === "number" ? `${members} of 20 seats` : "";
+  const seatsId = `live-${roomId}-seats`;
   return (
     <li className="tw">
-      <Link className="tile live" href={`/rooms/${roomId}`} aria-label={`Join ${title}${seats}`}>
+      {/* Name = hidden verb + visible text (WCAG 2.5.3); seats as the description. */}
+      <Link className="tile live" href={`/rooms/${roomId}`} aria-describedby={seats ? seatsId : undefined}>
         <Art id={movieId} title={title} kind="still" card={false} />
         <span className="over">
           <span style={{ display: "grid", gap: 6 }}>
+            <span className="sr">Join </span>
             <span className="livedot">Live</span>
             <b>{title}</b>
           </span>
           {typeof members === "number" ? <FillBar count={members} /> : null}
         </span>
       </Link>
+      {seats ? (
+        <span className="sr" id={seatsId}>
+          {seats}
+        </span>
+      ) : null}
     </li>
   );
 }

@@ -3,6 +3,8 @@ export type ApiErrorBody = {
   error?: string;
   message?: string | string[];
   code?: string;
+  /** Stable refinement of `code`, e.g. EMAIL_TAKEN / USERNAME_TAKEN on 409. */
+  reason?: string;
 };
 
 export class GatewayError extends Error {
