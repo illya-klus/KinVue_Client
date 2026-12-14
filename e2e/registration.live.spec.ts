@@ -33,11 +33,7 @@ test.describe("Live registration through Gateway (KIN-247)", () => {
     const registered = await registration;
     expect(registered.status()).toBe(201);
     expect(await registered.json()).toMatchObject({ status: "ACTIVE" });
-    await expect(page).toHaveURL(/\/login$/);
-
-    await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    // Registration signs the user in and lands on Home (no second form).
     await expect(page).toHaveURL(/\/$/);
 
     await page.getByRole("button", { name: "Account" }).first().click();

@@ -224,11 +224,15 @@ async function registerAndSignIn(page: Page, label: string): Promise<Identity> {
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByLabel("Repeat password").fill(password);
   const registration = page.waitForResponse(isPost("/auth/register"));
+  // Registration signs the user in through the existing login endpoint.
+  const autoLogin = page.waitForResponse(isPost("/auth/login"));
   await page.getByRole("button", { name: "Create account" }).click();
   expect((await registration).status()).toBe(201);
-  await expect(page).toHaveURL(/\/login$/);
-
-  const accessToken = await signIn(page, email, password);
+  const loginResponse = await autoLogin;
+  expect(loginResponse.status()).toBe(201);
+  const { accessToken } = (await loginResponse.json()) as {
+    accessToken: string;
+  };
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "Tonight" })).toBeVisible();
   return {
