@@ -34,10 +34,10 @@ test("profile shows immutable username, avatar, preferences and creation date", 
   await page.goto("/profile");
   await expect(page.getByText(/@alice.*joined/)).toBeVisible();
   await expect(page.getByRole("img", { name: "Alice's avatar" })).toBeVisible();
-  await expect(page.getByLabel("Preferred genres")).toHaveValue("Adventure");
-  await expect(page.getByLabel("Display name")).toHaveValue("Alice");
-  await page.getByLabel("Display name").fill("Alice updated");
-  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("group", { name: "Genres you like" })).toContainText("Adventure");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Alice");
+  await page.getByLabel("Name", { exact: true }).fill("Alice updated");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Profile saved")).toBeVisible();
   expect(saved).toBe(true);
 });
@@ -50,7 +50,7 @@ test("people search minimum, friend request conflict, outgoing and rejection", a
     searches++;
     return r.fulfill({
       json: {
-        items: [{ userId: "alice", username: "alice", displayName: "Alice" }],
+        items: [{ userId: "carol", username: "carol", displayName: "Carol" }],
         nextCursor: null,
       },
     });
@@ -88,22 +88,25 @@ test("people search minimum, friend request conflict, outgoing and rejection", a
     return r.fulfill({ json: { ...pending, status: "REJECTED" } });
   });
   await page.goto("/users/search");
-  await page.getByPlaceholder("Username or display name").fill("a");
-  await page.getByRole("button", { name: "Search", exact: true }).click();
-  await expect(page.getByText("Enter at least 2 characters.")).toBeVisible();
+  await page.getByPlaceholder("Name or username").fill("a");
+  await page.getByRole("button", { name: "Search people" }).click();
+  await expect(page.getByText("At least 2 characters")).toBeVisible();
   expect(searches).toBe(0);
-  await page.getByPlaceholder("Username or display name").fill("al");
-  await page.getByRole("button", { name: "Search", exact: true }).click();
-  await page.getByRole("button", { name: "Add friend" }).click();
+  await page.getByPlaceholder("Name or username").fill("al");
+  await page.getByRole("button", { name: "Search people" }).click();
+  await page.getByRole("button", { name: "Add Carol" }).click();
   await expect(
     page.getByText("Friend request or relationship already exists"),
   ).toBeVisible();
   await page.goto("/friends");
   await expect(page.getByText("No friends yet")).toBeVisible();
-  await page.getByRole("button", { name: "Outgoing" }).click();
-  await expect(page.getByText("Alice → bob")).toBeVisible();
-  await page.getByRole("button", { name: "Incoming" }).click();
-  await page.getByRole("button", { name: "Reject", exact: true }).click();
-  await expect(page.getByText("Nothing here")).toBeVisible();
+  await page.getByRole("link", { name: /^Requests/ }).click();
+  const sent = page.getByRole("region", { name: "Sent" });
+  await expect(sent.getByText("Alice")).toBeVisible();
+  await expect(sent.getByRole("listitem").getByText("Sent", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Decline Alice" }).click();
+  await expect(page.getByRole("heading", { name: "Received" })).toHaveCount(0);
   expect(rejected).toBe(true);
+  // No ids in the visible UI (DESIGN.md §10.4 item 6).
+  await expect(page.getByText("bob", { exact: true })).toHaveCount(0);
 });

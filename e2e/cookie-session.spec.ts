@@ -74,7 +74,8 @@ test("cookie session restores after reload, shares 401 refresh, and logs out", a
       readable: document.cookie,
     })),
   ).toEqual({ session: null, access: null, readable: "" });
-  await page.getByRole("button", { name: "Log out", exact: true }).click();
+  await page.getByRole("button", { name: "Account" }).first().click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(
     page.getByRole("link", { name: "Sign in", exact: true }),
   ).toBeVisible();

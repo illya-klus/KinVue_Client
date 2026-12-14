@@ -27,7 +27,7 @@ test.beforeEach(async ({ page }) => {
   await page.getByLabel("Email").fill("test@example.test");
   await page.getByLabel("Password").fill("test-passphrase");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/movies\/search/);
+  await expect(page).toHaveURL(/\/$/);
 });
 
 test("people search appends the next page for the submitted query", async ({
@@ -45,12 +45,10 @@ test("people search appends the next page for the submitted query", async ({
     });
   });
   await page.goto("/users/search");
-  await page.getByPlaceholder("Username or display name").fill("al");
-  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByPlaceholder("Name or username").fill("al");
+  await page.getByRole("button", { name: "Search people" }).click();
   await expect(page.getByText("@alice")).toBeVisible();
-  await page
-    .getByPlaceholder("Username or display name")
-    .fill("different input");
+  await page.getByPlaceholder("Name or username").fill("different input");
   await page.getByRole("button", { name: "Load more" }).click();
   await expect(page.getByText("@allison")).toBeVisible();
   await expect(page.getByText("@alice")).toBeVisible();
@@ -99,17 +97,17 @@ test("incoming requests retain previous rows after pagination and refresh on acc
     accepted = true;
     return route.fulfill({ json: { ...second, status: "ACCEPTED" } });
   });
-  await page.goto("/friends");
-  await page.getByRole("button", { name: "Incoming" }).click();
-  await expect(page.getByText("alice → me")).toBeVisible();
+  await page.goto("/friends?tab=requests");
+  const received = page.getByRole("region", { name: "Received" });
+  await expect(received.getByText("@alice")).toBeVisible();
   await page.getByRole("button", { name: "Load more" }).click();
-  await expect(page.getByText("alice → me")).toBeVisible();
-  await page
+  await expect(received.getByText("@alice")).toBeVisible();
+  await received
     .getByRole("listitem")
-    .filter({ hasText: "bob → me" })
+    .filter({ hasText: "@bob" })
     .getByRole("button", { name: "Accept" })
     .click();
-  await expect(page.getByText("bob → me")).toHaveCount(0);
-  await page.getByRole("button", { name: "Friends", exact: true }).click();
+  await expect(received.getByText("@bob")).toHaveCount(0);
+  await page.getByRole("link", { name: /^Friends/ }).click();
   await expect(page.getByText("@bob")).toBeVisible();
 });

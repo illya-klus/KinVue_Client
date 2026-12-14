@@ -1,143 +1,195 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { CreateRoomPanel } from "@/components/movies/create-room-panel";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { HlsPlayer } from "@/components/media/hls-player";
-import { StatusMessage } from "@/components/ui/status-message";
-import {
-  addToWatchlist,
-  fetchMovie,
-  fetchWatchlist,
-  removeFromWatchlist,
-} from "@/lib/api/movies";
+import { StartRoomSheet } from "@/components/movies/start-room-sheet";
+import { Art } from "@/components/ui/art";
+import { Icon } from "@/components/ui/icons";
+import { EmptyState, Notice } from "@/components/ui/states";
+import { FillBar } from "@/components/ui/tiles";
+import { useToast } from "@/components/ui/toast";
+import { addToWatchlist, fetchMovie, fetchWatchlist, removeFromWatchlist } from "@/lib/api/movies";
+import { listPublicRooms } from "@/lib/api/rooms";
 import { useAuth } from "@/lib/auth/auth-context";
-import type { MovieSummary } from "@/lib/types/domain";
+import { describeError } from "@/lib/gateway/errors";
+import { runtime } from "@/lib/format";
+import { useLoad } from "@/lib/hooks/use-load";
 
-export default function MovieDetailPage() {
-  const params = useParams<{ id: string }>();
-  const [movie, setMovie] = useState<MovieSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [onWatchlist, setOnWatchlist] = useState(false);
+export default function MovieRoute() {
+  return (
+    <Suspense>
+      <Movie />
+    </Suspense>
+  );
+}
+
+function Movie() {
+  const { id } = useParams<{ id: string }>();
+  const params = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const toast = useToast();
+  const { accessToken, isAdmin } = useAuth();
+  const signedIn = Boolean(accessToken);
+  const movie = useLoad((signal) => fetchMovie(id, signal), [id], { fallbackError: "Couldn't load this film." });
+  const saved = useLoad(
+    (signal) => fetchWatchlist(signal).then((items) => items.some((w) => w.movieId === id)),
+    [id, signedIn],
+    { enabled: signedIn },
+  );
+  const rooms = useLoad((signal) => listPublicRooms(signal), [signedIn], { enabled: signedIn });
+  const [sheet, setSheet] = useState(false);
+  const [solo, setSolo] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [watchlistLoading, setWatchlistLoading] = useState(false);
-  const { accessToken } = useAuth();
 
+  // `?start=1` (from a tile's Watch together) opens the sheet once.
   useEffect(() => {
-    let active = true;
-    setMovie(null);
-    setError(null);
-    void (async () => {
-      try {
-        const data = await fetchMovie(params.id);
-        if (active) setMovie(data);
-      } catch (err) {
-        if (active)
-          setError(err instanceof Error ? err.message : "Failed to load movie");
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [params.id]);
+    if (params.get("start") && movie.data) {
+      if (signedIn) setSheet(true);
+      router.replace(pathname, { scroll: false });
+    }
+  }, [params, movie.data, signedIn, router, pathname]);
 
-  useEffect(() => {
-    let active = true;
-    setOnWatchlist(false);
-    setWatchlistLoading(Boolean(accessToken));
-    if (accessToken)
-      fetchWatchlist()
-        .then((items) => {
-          if (active)
-            setOnWatchlist(items.some((item) => item.movieId === params.id));
-        })
-        .catch((err) => {
-          if (active)
-            setError(
-              err instanceof Error ? err.message : "Could not load watchlist",
-            );
-        })
-        .finally(() => {
-          if (active) setWatchlistLoading(false);
-        });
-    return () => {
-      active = false;
-    };
-  }, [params.id, accessToken]);
+  const loginHref = `/login?returnTo=${encodeURIComponent(pathname)}`;
 
-  async function toggleWatchlist() {
+  if (movie.error) {
+    return (
+      <div className="page">
+        <EmptyState
+          title="This film isn't available"
+          action={
+            <>
+              <button type="button" className="btn btn-ghost" onClick={movie.reload}>
+                <Icon name="retry" />
+                Try again
+              </button>
+              <Link className="btn btn-primary" href="/movies/search">
+                Find a film
+              </Link>
+            </>
+          }
+        >
+          {movie.error}
+        </EmptyState>
+      </div>
+    );
+  }
+  if (!movie.data) {
+    return (
+      <div className="page movie" role="status" aria-label="Loading film">
+        <section className="mgrid">
+          <div className="sk" style={{ aspectRatio: "16/9" }} />
+          <div style={{ display: "grid", gap: 14, alignContent: "start" }}>
+            <div className="sk" style={{ height: 56, width: "80%" }} />
+            <div className="sk" style={{ height: 16, width: "40%" }} />
+            <div className="sk" style={{ height: 80 }} />
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  const film = movie.data;
+  const title = film.title;
+  const meta = [runtime(film.durationSeconds), (film.genres ?? []).join(", ")].filter(Boolean).join(" · ");
+  const live = (rooms.data ?? []).filter((r) => r.movieId === id);
+  const isSaved = Boolean(saved.data);
+
+  async function toggleSave() {
     setSaving(true);
-    setError(null);
     try {
-      if (onWatchlist) {
-        await removeFromWatchlist(params.id);
-        setOnWatchlist(false);
-      } else {
-        await addToWatchlist(params.id);
-        setOnWatchlist(true);
-      }
+      if (isSaved) await removeFromWatchlist(id);
+      else await addToWatchlist(id);
+      saved.setData(!isSaved);
+      toast(isSaved ? "Removed" : "Saved");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Watchlist update failed");
+      toast(describeError(err, "Couldn't update your library."), { error: true });
     } finally {
       setSaving(false);
     }
   }
 
-  if (error && !movie) {
-    return <StatusMessage tone="error" title="Movie" detail={error} />;
-  }
-  if (!movie) {
-    return <StatusMessage title="Loading movie…" />;
-  }
-
-  const title = movie.title ?? params.id;
-
   return (
-    <article className="space-y-6">
-      <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">{title}</h1>
-        {movie.description ? (
-          <p className="text-zinc-700">{movie.description}</p>
-        ) : null}
-        {movie.genres?.length ? (
-          <p className="text-sm text-zinc-500">{movie.genres.join(" · ")}</p>
-        ) : null}
-      </header>
-      {accessToken ? (
-        <button
-          type="button"
-          disabled={saving || watchlistLoading}
-          onClick={() => void toggleWatchlist()}
-          className="rounded-lg border px-4 py-2 text-sm font-medium"
-        >
-          {onWatchlist ? "Remove from watchlist" : "Add to watchlist"}
-        </button>
-      ) : (
-        <Link href="/login" className="text-blue-700">
-          Sign in to add to watchlist
-        </Link>
-      )}
-      <h2 className="text-lg font-semibold">Watch solo</h2>
-      {accessToken ? (
-        <HlsPlayer movieId={params.id} />
-      ) : (
-        <StatusMessage
-          title="Sign in to play"
-          detail="Media access requires authentication."
+    <div className="page movie">
+      <Link href="/movies/search" className="ibtn solid mback" aria-label="Back to search" data-tip="Back">
+        <Icon name="back" />
+      </Link>
+      <section className="mgrid">
+        <div className="mframe">
+          <Art id={id} title={title} kind="still" card={false} />
+        </div>
+        <div className="copy">
+          <h1 className="display" style={{ fontSize: "clamp(40px,4.4vw,72px)" }}>
+            {title}
+          </h1>
+          {meta ? <p className="meta">{meta}</p> : null}
+          {film.description ? <p className="desc">{film.description}</p> : null}
+          {signedIn ? (
+            <div className="acts">
+              <button type="button" className="btn btn-primary btn-lg" onClick={() => setSheet(true)}>
+                <Icon name="rooms" />
+                Watch together
+              </button>
+              <button
+                type="button"
+                className="ibtn solid"
+                aria-label="Watch alone"
+                aria-pressed={solo}
+                data-tip="Watch alone"
+                onClick={() => setSolo((v) => !v)}
+              >
+                <Icon name="play" />
+              </button>
+              <button
+                type="button"
+                className="ibtn solid"
+                aria-pressed={isSaved}
+                aria-label={isSaved ? "Saved to library" : "Save to library"}
+                data-tip={isSaved ? "Saved" : "Save"}
+                disabled={saving || saved.loading}
+                onClick={() => void toggleSave()}
+              >
+                <Icon name={isSaved ? "saved" : "bookmark"} />
+              </button>
+              {isAdmin ? (
+                <Link className="btn btn-ghost btn-sm" href={`/admin/movies/${id}/edit`}>
+                  Edit
+                </Link>
+              ) : null}
+            </div>
+          ) : (
+            <div className="acts">
+              <Link className="btn btn-primary btn-lg" href={loginHref}>
+                Sign in to watch
+              </Link>
+            </div>
+          )}
+          {saved.error ? <Notice tone="warn" title="Couldn't check your library" /> : null}
+          {live.map((r) => (
+            <div key={r.id} className="livebar">
+              <span className="livedot">Live</span>
+              {typeof r.memberCount === "number" ? (
+                <>
+                  <FillBar count={r.memberCount} />
+                  <span className="micro">{r.memberCount}/20</span>
+                </>
+              ) : null}
+              <Link className="btn btn-ghost btn-sm" href={`/rooms/${r.id}`}>
+                Join
+              </Link>
+            </div>
+          ))}
+          {solo && signedIn ? <HlsPlayer movieId={id} /> : null}
+        </div>
+      </section>
+      {sheet ? (
+        <StartRoomSheet
+          movie={{ id, title, durationSeconds: film.durationSeconds }}
+          onClose={() => setSheet(false)}
         />
-      )}
-      {accessToken ? (
-        <CreateRoomPanel movieId={params.id} />
-      ) : (
-        <StatusMessage
-          title="Private or public room"
-          detail="Sign in to watch together."
-        />
-      )}
-      {error ? (
-        <StatusMessage tone="error" title="Error" detail={error} />
       ) : null}
-    </article>
+    </div>
   );
 }

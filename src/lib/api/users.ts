@@ -7,8 +7,8 @@ import type {
 
 export type { UpdateProfilePayload } from "./users.types";
 
-export function fetchProfile() {
-  return gatewayFetch<UserProfile>("/api/users/me");
+export function fetchProfile(signal?: AbortSignal) {
+  return gatewayFetch<UserProfile>("/api/users/me", { signal });
 }
 
 export function updateProfile(body: UpdateProfilePayload) {

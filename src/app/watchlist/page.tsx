@@ -1,95 +1,106 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { RequireAuth } from "@/components/auth/require-auth";
-import { StatusMessage } from "@/components/ui/status-message";
+import { PageTabs } from "@/components/layout/page-tabs";
+import { Icon } from "@/components/ui/icons";
+import { EmptyState, Notice, PosterSkeletons } from "@/components/ui/states";
+import { PosterTile } from "@/components/ui/tiles";
+import { useToast } from "@/components/ui/toast";
 import { fetchWatchlist, removeFromWatchlist } from "@/lib/api/movies";
-import type { WatchlistItem } from "@/lib/types/domain";
+import { describeError } from "@/lib/gateway/errors";
+import { useLoad } from "@/lib/hooks/use-load";
 
 export default function WatchlistPage() {
   return (
     <RequireAuth>
-      <WatchlistContent />
+      <Saved />
     </RequireAuth>
   );
 }
 
-function WatchlistContent() {
-  const [items, setItems] = useState<WatchlistItem[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+const LIBRARY_TABS = [
+  { href: "/watchlist", label: "Saved" },
+  { href: "/scheduled", label: "Planned" },
+];
+
+function Saved() {
+  const toast = useToast();
+  const list = useLoad((signal) => fetchWatchlist(signal), [], { fallbackError: "Couldn't load your library." });
   const [removing, setRemoving] = useState<string | null>(null);
+  const items = list.data ?? [];
 
-  async function load() {
+  async function remove(movieId: string, title: string) {
+    setRemoving(movieId);
     try {
-      setItems(await fetchWatchlist());
+      await removeFromWatchlist(movieId);
+      list.setData((current) => (current ?? []).filter((w) => w.movieId !== movieId));
+      toast(`Removed ${title}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load watchlist");
-    }
-  }
-
-  useEffect(() => {
-    void load();
-  }, []);
-
-  async function remove(id: string) {
-    setRemoving(id);
-    setError(null);
-    try {
-      await removeFromWatchlist(id);
-      setItems((rows) => rows?.filter((row) => row.movieId !== id) ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove movie");
+      toast(describeError(err, "Couldn't remove it."), { error: true });
     } finally {
       setRemoving(null);
     }
   }
 
-  if (error && !items) {
-    return <StatusMessage tone="error" title="Watchlist" detail={error} />;
-  }
-  if (!items) {
-    return <StatusMessage title="Loading watchlist…" />;
-  }
-  if (items.length === 0) {
-    return (
-      <StatusMessage
-        tone="empty"
-        title="Watchlist is empty"
-        detail="Search movies and save titles from the detail page."
-      />
-    );
-  }
-
   return (
-    <section className="space-y-4">
-      <h1 className="text-2xl font-semibold">Watchlist</h1>
-      {error ? (
-        <StatusMessage tone="error" title="Watchlist" detail={error} />
-      ) : null}
-      <ul className="space-y-2">
-        {items.map((item) => (
-          <li
-            key={item.movieId}
-            className="flex items-center justify-between rounded-xl border bg-white px-4 py-3"
-          >
-            <Link
-              href={`/movies/${item.movieId}`}
-              className="font-medium text-blue-700"
-            >
-              {item.title ?? item.movieId}
-            </Link>
-            <button
-              type="button"
-              disabled={removing !== null}
-              className="text-sm text-red-700"
-              onClick={() => void remove(item.movieId)}
-            >
-              Remove
+    <div className="page">
+      <h1 className="h1" style={{ marginBottom: 20 }}>
+        Library
+      </h1>
+      <PageTabs
+        label="Library"
+        current="/watchlist"
+        tabs={LIBRARY_TABS.map((t) => (t.href === "/watchlist" && list.data ? { ...t, count: items.length } : t))}
+      />
+      {list.error ? (
+        <Notice
+          tone="err"
+          title={list.error}
+          actions={
+            <button type="button" className="btn btn-ghost btn-sm" onClick={list.reload}>
+              <Icon name="retry" />
+              Try again
             </button>
-          </li>
-        ))}
-      </ul>
-    </section>
+          }
+        />
+      ) : list.loading && !list.data ? (
+        <PosterSkeletons label="Loading your library" />
+      ) : items.length ? (
+        <ul className="grid">
+          {items.map((w) => {
+            const title = w.title ?? "Saved film";
+            return (
+              <PosterTile
+                key={w.movieId}
+                film={{ id: w.movieId, title }}
+                corner={
+                  <button
+                    type="button"
+                    className="ibtn solid"
+                    aria-label={`Remove ${title}`}
+                    data-tip="Remove"
+                    disabled={removing === w.movieId}
+                    onClick={() => void remove(w.movieId, title)}
+                  >
+                    <Icon name="close" />
+                  </button>
+                }
+              />
+            );
+          })}
+        </ul>
+      ) : (
+        <EmptyState
+          title="Nothing saved yet"
+          action={
+            <Link className="btn btn-primary" href="/movies/search">
+              Find a film
+            </Link>
+          }
+        />
+      )}
+    </div>
   );
 }

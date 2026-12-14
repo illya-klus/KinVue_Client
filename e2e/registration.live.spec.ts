@@ -20,33 +20,34 @@ test.describe("Live registration through Gateway (KIN-247)", () => {
     await page.goto("/register");
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Username").fill(` ${username.toUpperCase()} `);
-    await page.getByLabel("Display name").fill(" KinVue E2E User ");
-    await page.getByLabel("Password (min 12)").fill(password);
-    await page.getByLabel("Confirm password").fill(password);
+    await page.getByLabel("Name", { exact: true }).fill(" KinVue E2E User ");
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByLabel("Repeat password").fill(password);
 
     const registration = page.waitForResponse(
       (response) =>
         response.url().endsWith("/api/auth/register") &&
         response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Register" }).click();
+    await page.getByRole("button", { name: "Create account" }).click();
     const registered = await registration;
     expect(registered.status()).toBe(201);
     expect(await registered.json()).toMatchObject({ status: "ACTIVE" });
     await expect(page).toHaveURL(/\/login$/);
 
     await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill(password);
+    await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/movies\/search$/);
+    await expect(page).toHaveURL(/\/$/);
 
-    await page.getByRole("link", { name: "Profile" }).click();
+    await page.getByRole("button", { name: "Account" }).first().click();
+    await page.getByRole("menuitem", { name: "Profile" }).click();
     await expect(page).toHaveURL(/\/profile$/);
     await expect(
-      page.getByRole("heading", { name: "Your profile" }),
+      page.getByRole("heading", { name: "KinVue E2E User" }),
     ).toBeVisible();
     await expect(page.getByText(`@${username}`)).toBeVisible();
-    await expect(page.getByLabel("Display name")).toHaveValue(
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue(
       "KinVue E2E User",
     );
   });

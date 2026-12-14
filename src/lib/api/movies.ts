@@ -17,40 +17,36 @@ export type {
 
 export function searchMovies(
   q: string,
-  genre?: string,
-  limit = 20,
-  offset = 0,
+  options: { genre?: string; limit?: number; offset?: number; signal?: AbortSignal } = {},
 ) {
   const params = new URLSearchParams();
-  if (q) {
-    params.set("q", q);
-  }
-  if (genre) {
-    params.set("genre", genre);
-  }
-  params.set("limit", String(limit));
-  params.set("offset", String(offset));
+  if (q) params.set("q", q);
+  if (options.genre) params.set("genre", options.genre);
+  params.set("limit", String(options.limit ?? 20));
+  params.set("offset", String(options.offset ?? 0));
   return gatewayFetch<MovieSearchResponse>(
     `/api/movies/search?${params.toString()}`,
-    {},
+    { signal: options.signal },
     { auth: false },
   );
 }
 
-export function fetchMovie(movieId: string) {
+export function fetchMovie(movieId: string, signal?: AbortSignal) {
   return gatewayFetch<MovieSummary>(
-    `/api/movies/${movieId}`,
-    {},
+    `/api/movies/${encodeURIComponent(movieId)}`,
+    { signal },
     { auth: false },
   );
 }
-export function fetchAdminMovie(movieId: string) {
-  return gatewayFetch<MovieSummary>(`/api/admin/movies/${movieId}`);
+
+export function fetchAdminMovie(movieId: string, signal?: AbortSignal) {
+  return gatewayFetch<MovieSummary>(`/api/admin/movies/${encodeURIComponent(movieId)}`, { signal });
 }
 
-export function fetchWatchlist() {
+export function fetchWatchlist(signal?: AbortSignal) {
   return gatewayFetch<{ items?: WatchlistItem[] } | WatchlistItem[]>(
     "/api/watchlist",
+    { signal },
   ).then((data) => (Array.isArray(data) ? data : (data.items ?? [])));
 }
 

@@ -43,17 +43,30 @@ export function suggestPartCount(fileSizeBytes: number): number {
   return Math.max(1, Math.ceil(fileSizeBytes / PART_SIZE));
 }
 
+export type PartState = "up" | "ok" | "bad";
+
+const RETRY_DELAYS_MS = [300, 900];
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * PUTs every part that is not in `completed` straight to storage (no Gateway
+ * auth header). Each part gets 3 attempts with a short backoff; a 403 means the
+ * presigned URL expired and stops at once so the caller can renew URLs.
+ * `completed` is mutated so a retry sends only the missing parts.
+ */
 export async function uploadFileParts(
   file: File,
   parts: UploadInitResponse["parts"],
   onPartError?: (partNumber: number, error: unknown) => void,
   completed: { partNumber: number; etag: string }[] = [],
+  onPartState?: (partNumber: number, state: PartState) => void,
 ): Promise<{ partNumber: number; etag: string }[]> {
   for (const part of parts) {
     if (completed.some((done) => done.partNumber === part.partNumber)) continue;
     const start = (part.partNumber - 1) * PART_SIZE;
     const end = Math.min(file.size, start + PART_SIZE);
     const chunk = file.slice(start, end);
+    onPartState?.(part.partNumber, "up");
     try {
       let response: Response | undefined;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -61,24 +74,21 @@ export async function uploadFileParts(
           response = await fetch(part.url, { method: "PUT", body: chunk });
           if (response.ok) break;
           if (response.status === 403)
-            throw new Error(
-              "Upload URL expired. Retry to renew URLs for unfinished parts.",
-            );
-          throw new Error(
-            `Part ${part.partNumber} failed (${response.status})`,
-          );
+            throw new Error("Upload URL expired. Retry to renew URLs for unfinished parts.");
+          throw new Error(`Part ${part.partNumber} failed (${response.status})`);
         } catch (error) {
           if (attempt === 2 || response?.status === 403) throw error;
           onPartError?.(part.partNumber, error);
+          await wait(RETRY_DELAYS_MS[attempt]);
         }
       }
       const etag = response?.headers.get("etag");
       if (!etag)
-        throw new Error(
-          "Storage did not expose an ETag. Check storage CORS and retry this part.",
-        );
+        throw new Error("Storage did not expose an ETag. Check storage CORS and retry this part.");
       completed.push({ partNumber: part.partNumber, etag });
+      onPartState?.(part.partNumber, "ok");
     } catch (error) {
+      onPartState?.(part.partNumber, "bad");
       onPartError?.(part.partNumber, error);
       throw error;
     }

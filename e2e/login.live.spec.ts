@@ -9,7 +9,7 @@ test.describe("Live password login through Gateway (KIN-250)", () => {
     "Run with pnpm test:e2e:full against the disposable live stack",
   );
 
-  test("restores an authenticated session and lands on movie search", async ({
+  test("restores an authenticated session and lands on Home", async ({
     page,
     context,
   }) => {
@@ -21,24 +21,24 @@ test.describe("Live password login through Gateway (KIN-250)", () => {
     await page.goto("/register");
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Username").fill(username);
-    await page.getByLabel("Display name").fill("KinVue Login User");
-    await page.getByLabel("Password (min 12)").fill(password);
-    await page.getByLabel("Confirm password").fill(password);
+    await page.getByLabel("Name", { exact: true }).fill("KinVue Login User");
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByLabel("Repeat password").fill(password);
     const registration = page.waitForResponse(
       (response) =>
         response.url().endsWith("/api/auth/register") &&
         response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Register" }).click();
+    await page.getByRole("button", { name: "Create account" }).click();
     expect((await registration).status()).toBe(201);
     await expect(page).toHaveURL(/\/login$/);
 
     await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill(password);
+    await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/movies\/search$/);
+    await expect(page).toHaveURL(/\/$/);
     await expect(
-      page.getByRole("heading", { name: "Movie search" }),
+      page.getByRole("heading", { name: "Tonight" }),
     ).toBeVisible();
 
     const refreshCookie = (await context.cookies()).find(

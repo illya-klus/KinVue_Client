@@ -1,174 +1,197 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useState } from "react";
 import { RequireAuth } from "@/components/auth/require-auth";
-import { StatusMessage } from "@/components/ui/status-message";
+import { Avatar } from "@/components/ui/avatar";
+import { Field } from "@/components/ui/field";
+import { Icon } from "@/components/ui/icons";
+import { Notice } from "@/components/ui/states";
+import { useToast } from "@/components/ui/toast";
 import { fetchProfile, updateProfile } from "@/lib/api/users";
-import type { UserProfile } from "@/lib/types/domain";
+import { describeError } from "@/lib/gateway/errors";
+import { useLoad } from "@/lib/hooks/use-load";
+import { usePeople } from "@/lib/people/people-context";
 
 export default function ProfilePage() {
   return (
     <RequireAuth>
-      <ProfileContent />
+      <Profile />
     </RequireAuth>
   );
 }
 
-function ProfileContent() {
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [form, setForm] = useState({
-    displayName: "",
-    avatarUrl: "",
-    genres: "",
-    languages: "",
-    autoplay: false,
-  });
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [loading, setLoading] = useState(false);
+const joined = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
+
+function Profile() {
+  const toast = useToast();
+  const people = usePeople();
+  const profile = useLoad((signal) => fetchProfile(signal), [], { fallbackError: "Couldn't load your profile." });
+  const [name, setName] = useState("");
+  const [avatar, setAvatar] = useState("");
+  const [genres, setGenres] = useState<string[]>([]);
+  const [genreInput, setGenreInput] = useState("");
+  const [languages, setLanguages] = useState("");
+  const [autoplay, setAutoplay] = useState(false);
+  const [errors, setErrors] = useState<{ name?: string; avatar?: string }>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const data = await fetchProfile();
-        setProfile(data);
-        setForm({
-          displayName: data.displayName ?? "",
-          avatarUrl: data.avatarUrl ?? "",
-          genres: (data.preferences?.genres ?? []).join(", "),
-          languages: (data.preferences?.languages ?? []).join(", "),
-          autoplay: data.preferences?.autoplay ?? false,
-        });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not load profile");
-      }
-    })();
-  }, []);
+    const p = profile.data;
+    if (!p) return;
+    setName(p.displayName ?? "");
+    setAvatar(p.avatarUrl ?? "");
+    setGenres(p.preferences?.genres ?? []);
+    setLanguages((p.preferences?.languages ?? []).join(", "));
+    setAutoplay(p.preferences?.autoplay ?? false);
+  }, [profile.data]);
 
-  async function onSubmit(event: FormEvent) {
+  if (profile.error && !profile.data) {
+    return (
+      <div className="page">
+        <Notice
+          tone="err"
+          title={profile.error}
+          actions={
+            <button type="button" className="btn btn-ghost btn-sm" onClick={profile.reload}>
+              <Icon name="retry" />
+              Try again
+            </button>
+          }
+        />
+      </div>
+    );
+  }
+  if (!profile.data) {
+    return (
+      <div className="page" role="status" aria-label="Loading profile">
+        <div className="sk" style={{ height: 96, width: 96, borderRadius: "50%" }} />
+      </div>
+    );
+  }
+
+  const p = profile.data;
+  const id = p.userId ?? p.id ?? p.username;
+  const created = p.createdAt && Number.isFinite(Date.parse(p.createdAt)) ? joined.format(new Date(p.createdAt)) : null;
+
+  function addGenre(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter" && event.key !== ",") return;
     event.preventDefault();
-    setLoading(true);
-    setSaved(false);
-    setError(null);
+    const value = genreInput.trim();
+    if (value && !genres.some((g) => g.toLowerCase() === value.toLowerCase())) setGenres([...genres, value]);
+    setGenreInput("");
+  }
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaveError(null);
+    const next: typeof errors = {};
+    if (!name.trim()) next.name = "Name can't be empty.";
+    const link = avatar.trim();
+    if (link && !/^https:\/\/[^\s]+$/i.test(link)) next.avatar = "Use a link that starts with https://";
+    setErrors(next);
+    if (next.name || next.avatar) {
+      event.currentTarget.querySelector<HTMLInputElement>("[aria-invalid=true]")?.focus();
+      return;
+    }
+    const pending = genreInput.trim();
+    const allGenres = pending && !genres.includes(pending) ? [...genres, pending] : genres;
+    setBusy(true);
     try {
       const updated = await updateProfile({
-        displayName: form.displayName.trim(),
-        avatarUrl: form.avatarUrl.trim() || null,
+        displayName: name.trim(),
+        avatarUrl: link || null,
         preferences: {
-          genres: form.genres
-            .split(",")
-            .map((g) => g.trim())
-            .filter(Boolean),
-          languages: form.languages
+          genres: allGenres,
+          languages: languages
             .split(",")
             .map((l) => l.trim())
             .filter(Boolean),
-          autoplay: form.autoplay,
+          autoplay,
         },
       });
-      setProfile(updated);
-      setSaved(true);
+      profile.setData(updated);
+      people.setMe(updated);
+      setGenreInput("");
+      toast("Profile saved");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      setSaveError(describeError(err, "Couldn't save your profile."));
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
 
-  if (error && !profile) {
-    return <StatusMessage tone="error" title="Profile" detail={error} />;
-  }
-  if (!profile) {
-    return <StatusMessage title="Loading profile…" />;
-  }
-
   return (
-    <section className="mx-auto max-w-lg space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Your profile</h1>
-        {profile.avatarUrl ? (
-          // User-provided remote URLs are not limited to a Next Image host allowlist.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={profile.avatarUrl}
-            alt={`${profile.displayName}'s avatar`}
-            width={64}
-            height={64}
-            className="my-3 rounded-full"
+    <div className="page">
+      <div className="profile">
+        <div style={{ display: "grid", gap: 12, justifyItems: "start", alignContent: "start" }}>
+          <Avatar
+            person={{ id, name: p.displayName || p.username, avatarUrl: p.avatarUrl }}
+            size="lg"
+            label={`${p.displayName || p.username}'s avatar`}
           />
-        ) : null}
-        <p className="text-sm text-zinc-600">
-          @{profile.username}
-          {profile.createdAt
-            ? ` · joined ${new Date(profile.createdAt).toLocaleDateString()}`
-            : ""}
-        </p>
+          <h1 className="h1">{p.displayName || p.username}</h1>
+          <p className="meta">
+            @{p.username}
+            {created ? ` · joined ${created}` : null}
+          </p>
+        </div>
+        <form onSubmit={onSubmit} noValidate>
+          <Field label="Name" error={errors.name}>
+            {(f) => (
+              <input {...f} className="input" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
+            )}
+          </Field>
+          <Field label="Photo link" hint="https:// only" error={errors.avatar}>
+            {(f) => (
+              <input
+                {...f}
+                className="input"
+                type="url"
+                placeholder="https://"
+                value={avatar}
+                onChange={(e) => setAvatar(e.target.value)}
+              />
+            )}
+          </Field>
+          <div className="field">
+            <span className="label" id="g-l">
+              Genres you like
+            </span>
+            <div className="tokens" role="group" aria-labelledby="g-l">
+              {genres.map((g) => (
+                <span key={g} className="tok">
+                  {g}
+                  <button type="button" aria-label={`Remove ${g}`} onClick={() => setGenres(genres.filter((x) => x !== g))}>
+                    <Icon name="close" />
+                  </button>
+                </span>
+              ))}
+              <input
+                aria-label="Add a genre"
+                placeholder="Add"
+                value={genreInput}
+                maxLength={50}
+                onChange={(e) => setGenreInput(e.target.value)}
+                onKeyDown={addGenre}
+              />
+            </div>
+          </div>
+          <Field label="Languages" hint="Comma separated, e.g. uk, en">
+            {(f) => <input {...f} className="input" value={languages} onChange={(e) => setLanguages(e.target.value)} />}
+          </Field>
+          <label className="check">
+            <input type="checkbox" checked={autoplay} onChange={(e) => setAutoplay(e.target.checked)} />
+            Autoplay
+          </label>
+          {saveError ? <Notice tone="err" title={saveError} /> : null}
+          <div>
+            <button className={`btn btn-primary${busy ? " is-busy" : ""}`} type="submit" disabled={busy}>
+              Save
+            </button>
+          </div>
+        </form>
       </div>
-      {saved ? <StatusMessage title="Profile saved" /> : null}
-      {error ? (
-        <StatusMessage tone="error" title="Error" detail={error} />
-      ) : null}
-      <form
-        onSubmit={onSubmit}
-        className="space-y-4 rounded-xl border bg-white p-6"
-      >
-        <label className="block text-sm">
-          Display name
-          <input
-            className="mt-1 w-full rounded-lg border px-3 py-2"
-            value={form.displayName}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, displayName: e.target.value }))
-            }
-            required
-          />
-        </label>
-        <label className="block text-sm">
-          Avatar URL
-          <input
-            className="mt-1 w-full rounded-lg border px-3 py-2"
-            value={form.avatarUrl}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, avatarUrl: e.target.value }))
-            }
-          />
-        </label>
-        <label className="block text-sm">
-          Preferred genres (comma-separated)
-          <input
-            className="mt-1 w-full rounded-lg border px-3 py-2"
-            value={form.genres}
-            onChange={(e) => setForm((f) => ({ ...f, genres: e.target.value }))}
-          />
-        </label>
-        <label className="block text-sm">
-          Languages
-          <input
-            className="mt-1 w-full rounded-lg border px-3 py-2"
-            value={form.languages}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, languages: e.target.value }))
-            }
-          />
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={form.autoplay}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, autoplay: e.target.checked }))
-            }
-          />
-          Autoplay trailers
-        </label>
-        <button
-          type="submit"
-          disabled={loading}
-          className="w-full rounded-lg bg-zinc-900 py-2 text-sm font-medium text-white"
-        >
-          {loading ? "Saving…" : "Save changes"}
-        </button>
-      </form>
-    </section>
+    </div>
   );
 }

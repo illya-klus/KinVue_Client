@@ -16,11 +16,28 @@ export type RoomSyncState = {
   positionSeconds?: number;
   updatedAt?: string;
   version: number;
-  chat: { messageId: string; userId: string; text: string }[];
-  reactions: { reactionId: string; emoji: string; userId: string }[];
+  chat: { messageId: string; userId: string; text: string; filmAt?: number }[];
+  reactions: { reactionId: string; emoji: string; userId: string; receivedAt: number; filmAt?: number }[];
   memberRevision: number;
+  /** Reconnect attempt number while `reconnecting` (1-based; 0 = first connect). */
+  attempt: number;
+  /** Why the session ended for good: no automatic reconnect after these. */
+  ended?: "closed" | "denied" | "left";
+  /** Set when a resync after a reconnect moved the position noticeably. */
+  lastResync?: { seconds: number; at: number };
   error?: string;
 };
+
+/** Room clock at `now`: the anchor plus elapsed time while playing. */
+export function roomPosition(
+  s: Pick<RoomSyncState, "playbackStatus" | "positionSeconds" | "updatedAt">,
+  now = Date.now(),
+): number | undefined {
+  if (s.positionSeconds === undefined) return undefined;
+  if (s.playbackStatus !== "PLAYING" || !s.updatedAt) return s.positionSeconds;
+  const since = now - Date.parse(s.updatedAt);
+  return s.positionSeconds + (Number.isFinite(since) ? Math.max(0, since) / 1000 : 0);
+}
 const initial: RoomSyncState = {
   connected: false,
   synced: false,
@@ -30,6 +47,7 @@ const initial: RoomSyncState = {
   chat: [],
   reactions: [],
   memberRevision: 0,
+  attempt: 0,
 };
 export function useRoomSocket(roomId: string | null) {
   const [state, setState] = useState<RoomSyncState>(initial);
@@ -65,6 +83,8 @@ export function useRoomSocket(roomId: string | null) {
         connected: false,
         synced: false,
         reconnecting: true,
+        attempt: retries,
+        ended: undefined,
         error: undefined,
       }));
       if (renew) await refreshAccessToken();
@@ -116,8 +136,17 @@ export function useRoomSocket(roomId: string | null) {
             if (!["OWNER", "CONTROLLER", "VIEWER"].includes(String(msg.role)))
               return;
             retries = 0;
+            const before = current.current.version >= 0 ? roomPosition(current.current) : undefined;
+            const after = roomPosition({
+              playbackStatus: msg.playbackStatus as RoomSyncState["playbackStatus"],
+              positionSeconds: Number(msg.positionSeconds),
+              updatedAt: String(msg.updatedAt),
+            });
+            const jump = before !== undefined && after !== undefined ? after - before : 0;
             update((s) => ({
               ...s,
+              attempt: 0,
+              lastResync: Math.abs(jump) >= 2 ? { seconds: jump, at: Date.now() } : s.lastResync,
               connected: true,
               synced: true,
               reconnecting: false,
@@ -175,6 +204,7 @@ export function useRoomSocket(roomId: string | null) {
                 messageId: String(msg.messageId),
                 userId: String(msg.userId),
                 text: String(msg.text),
+                filmAt: roomPosition(s),
               },
             ],
           }));
@@ -197,6 +227,8 @@ export function useRoomSocket(roomId: string | null) {
                 reactionId: String(msg.reactionId),
                 emoji: String(msg.emoji),
                 userId: String(msg.userId),
+                receivedAt: Date.now(),
+                filmAt: roomPosition(s),
               },
             ],
           }));
@@ -215,7 +247,7 @@ export function useRoomSocket(roomId: string | null) {
             msg.presence === "LEFT"
           ) {
             left.current = true;
-            update((s) => ({ ...s, left: true, synced: false }));
+            update((s) => ({ ...s, left: true, synced: false, ended: "left" }));
           }
           update((s) => ({ ...s, memberRevision: s.memberRevision + 1 }));
         } else if (msg.type === "room.closed") {
@@ -223,6 +255,7 @@ export function useRoomSocket(roomId: string | null) {
           update((s) => ({
             ...s,
             synced: false,
+            ended: "closed",
             error: "This room is closed.",
           }));
           ws.close();
@@ -240,6 +273,8 @@ export function useRoomSocket(roomId: string | null) {
           connected: false,
           synced: false,
           reconnecting: retry,
+          attempt: retry ? retries + 1 : 0,
+          ended: retry ? undefined : (s.ended ?? (left.current ? "left" : "denied")),
           error: retry
             ? undefined
             : (s.error ??
@@ -256,6 +291,30 @@ export function useRoomSocket(roomId: string | null) {
       left.current = false;
       void open(true);
     };
+    // A lost network does not close a WebSocket quickly (TCP timeout), so the room would keep
+    // claiming "in sync" over a frozen film. Drop the socket at once and wait for the network;
+    // no reconnect attempts while the browser reports offline.
+    const onOffline = () => {
+      if (stopped || left.current || current.current.ended) return;
+      generation++; // events from the dead socket are ignored
+      clearTimers();
+      socket.current?.close();
+      socket.current = null;
+      update((s) => ({
+        ...s,
+        connected: false,
+        synced: false,
+        reconnecting: true,
+        attempt: retries + 1,
+      }));
+    };
+    const onOnline = () => {
+      if (stopped || left.current || current.current.ended || current.current.synced) return;
+      retries = 0;
+      void open(true);
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
     queueMicrotask(() => {
       if (!stopped) void open();
     });
@@ -263,6 +322,8 @@ export function useRoomSocket(roomId: string | null) {
       stopped = true;
       generation++;
       clearTimers();
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
       socket.current?.close();
       socket.current = null;
     };
@@ -334,7 +395,7 @@ export function useRoomSocket(roomId: string | null) {
   const leave = useCallback(() => {
     if (send({ type: "room.leave" })) {
       left.current = true;
-      update((s) => ({ ...s, left: true, synced: false }));
+      update((s) => ({ ...s, left: true, synced: false, ended: "left" }));
     }
   }, [send, update]);
   return {

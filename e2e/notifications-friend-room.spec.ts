@@ -17,12 +17,21 @@ test.describe("Notifications: friend + room invite (KIN-125)", () => {
 
     await page.goto("/login");
     await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill(password);
+    await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/$/);
 
-    await page.getByRole("button", { name: "Notifications" }).click();
-    await expect(page.getByText(/Friend request|Room invite/)).toBeVisible({
-      timeout: 30_000,
-    });
+    await page
+      .getByRole("button", { name: /^Notifications(, \d+ new)?$/ })
+      .first()
+      .click();
+    // R3 copy: friend requests read "... wants to be friends", room invites
+    // "... saved you a seat" (with or without a known sender name).
+    await expect(
+      page
+        .getByRole("dialog", { name: "Notifications" })
+        .getByText(/wants to be friends|saved you a seat/)
+        .first(),
+    ).toBeVisible({ timeout: 30_000 });
   });
 });

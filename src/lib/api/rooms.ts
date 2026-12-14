@@ -39,9 +39,10 @@ export type RoomMembersResponse = {
   members: RoomMember[];
 };
 
-export function listPublicRooms() {
+export function listPublicRooms(signal?: AbortSignal) {
   return gatewayFetch<{ items?: PublicRoom[] } | PublicRoom[]>(
     "/api/rooms/public",
+    { signal },
   ).then((data) => (Array.isArray(data) ? data : (data.items ?? [])));
 }
 
@@ -68,9 +69,10 @@ export function createScheduledRoom(body: ScheduleRoomPayload) {
   });
 }
 
-export function listScheduledRooms() {
+export function listScheduledRooms(signal?: AbortSignal) {
   return gatewayFetch<{ items?: ScheduledRoom[] } | ScheduledRoom[]>(
     "/api/scheduled-rooms",
+    { signal },
   ).then((data) => (Array.isArray(data) ? data : (data.items ?? [])));
 }
 
@@ -107,8 +109,8 @@ export function acceptRoomInvite(roomId: string, token: string) {
   });
 }
 
-export function getRoomMembers(roomId: string) {
-  return gatewayFetch<RoomMembersResponse>(`/api/rooms/${roomId}/members`);
+export function getRoomMembers(roomId: string, signal?: AbortSignal) {
+  return gatewayFetch<RoomMembersResponse>(`/api/rooms/${roomId}/members`, { signal });
 }
 
 export function changeRoomMemberRole(

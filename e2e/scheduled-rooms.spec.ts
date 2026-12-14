@@ -35,13 +35,21 @@ test("schedule a viewing, list it, and cancel it", async ({ page }) => {
 
   await page.goto("/movies/movie-1");
   await expect(page.getByRole("heading", { name: "Test movie" })).toBeVisible();
-  await page.getByLabel("Viewing time").fill("2027-01-01T18:00");
-  await page.getByRole("button", { name: "Schedule viewing" }).click();
-  await expect(page.getByRole("status")).toContainText("Viewing scheduled");
+  await page.getByRole("button", { name: "Watch together" }).click();
+  const sheet = page.getByRole("dialog", { name: "Watch together" });
+  await sheet.getByRole("button", { name: "Later" }).click();
+  await sheet.getByLabel("Date and time").fill("2000-01-01T18:00");
+  await sheet.getByRole("button", { name: "Schedule" }).click();
+  await expect(sheet.getByText("Choose a time in the future.")).toBeVisible();
+  expect(schedule).toBeNull();
+  await sheet.getByLabel("Date and time").fill("2027-01-01T18:00");
+  await sheet.getByRole("button", { name: "Schedule" }).click();
 
-  await page.goto("/scheduled");
-  await expect(page.getByRole("heading", { name: "Movie movie-1" })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByText(/cancelled/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/scheduled$/);
+  await expect(page.getByRole("link", { name: "Test movie" })).toBeVisible();
+  await expect(page.getByText(roomId)).toHaveCount(0);
+  await page.getByRole("button", { name: "Cancel Test movie night" }).click();
+  await page.getByRole("dialog", { name: "Cancel this night?" }).getByRole("button", { name: "Cancel night" }).click();
+  await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel Test movie night" })).toHaveCount(0);
 });

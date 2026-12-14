@@ -1,8 +1,83 @@
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 
 export const backend = resolve(process.env.E2E_BACKEND_DIR ?? "KinVue_Server");
+
+/** Gateway base URL (".../api") the live specs call and match responses against. */
+export const liveApi = (
+  process.env.E2E_API_URL ?? "http://localhost:4000/api"
+).replace(/\/$/, "");
+/** Public Rooms websocket endpoint the browser connects to. */
+export const roomsWsUrl = new URL(
+  process.env.E2E_ROOMS_WS_URL ?? "ws://localhost:4014/rooms",
+);
+
+export function isRoomsSocket(url: string | URL) {
+  const parsed = new URL(url);
+  return (
+    parsed.host === roomsWsUrl.host && parsed.pathname === roomsWsUrl.pathname
+  );
+}
+
+/** Rooms socket URL for a room and bearer token (used by forged/probe sockets). */
+export function roomsSocketFor(roomId: string, token: string) {
+  const url = new URL(roomsWsUrl);
+  url.searchParams.set("roomId", roomId);
+  url.searchParams.set("token", token);
+  return url.toString();
+}
+
+const splitList = (value: string | undefined) =>
+  (value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+/**
+ * Fault injection against an explicitly named, disposable Docker Compose project.
+ * Never falls back to the default project (which would hit the developer's own
+ * stack). Validated when created, so a misconfigured run fails before any work.
+ *
+ * - E2E_COMPOSE_PROJECT: required, must not be the default "kinvue_server".
+ * - E2E_COMPOSE_FILES: optional comma-separated compose files (each `-f <file>`).
+ * - E2E_COMPOSE_ENV_FILES: optional comma-separated env files (default `.env.example`).
+ */
+export function createComposeFault(): (
+  args: string[],
+) => SpawnSyncReturns<string> {
+  const project = (process.env.E2E_COMPOSE_PROJECT ?? "").trim();
+  if (!project)
+    throw new Error(
+      "E2E_COMPOSE_PROJECT must name the disposable compose project for fault injection",
+    );
+  if (project.toLowerCase() === "kinvue_server")
+    throw new Error(
+      "Refusing fault injection against the default kinvue_server compose project",
+    );
+  const files = splitList(process.env.E2E_COMPOSE_FILES).flatMap((file) => [
+    "-f",
+    file,
+  ]);
+  const envFiles = splitList(
+    process.env.E2E_COMPOSE_ENV_FILES ?? ".env.example",
+  ).flatMap((file) => ["--env-file", file]);
+  return (args) =>
+    spawnSync(
+      "docker",
+      [
+        "compose",
+        "-p",
+        project,
+        ...envFiles,
+        ...files,
+        "--profile",
+        "apps",
+        ...args,
+      ],
+      { cwd: backend, encoding: "utf8", windowsHide: true },
+    );
+}
 const authRequire = createRequire(
   resolve(backend, "services/auth/package.json"),
 );
