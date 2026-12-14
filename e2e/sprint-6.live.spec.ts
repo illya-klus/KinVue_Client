@@ -253,6 +253,11 @@ test.describe("Sprint 6 disposable full-stack acceptance", () => {
         (r) =>
           r.url() === api + "/auth/register" && r.request().method() === "POST",
       );
+      // Registration signs the user in through the existing login endpoint.
+      const autoLogin = page.waitForResponse(
+        (r) =>
+          r.url() === api + "/auth/login" && r.request().method() === "POST",
+      );
       await page
         .getByRole("button", { name: "Create account", exact: true })
         .click();
@@ -263,8 +268,14 @@ test.describe("Sprint 6 disposable full-stack acceptance", () => {
       identity.userId = body.userId;
       expect(identity.userId).toMatch(/^[0-9a-f-]{36}$/i);
       userIds.push(identity.userId);
-      await expect(page).toHaveURL(/\/login$/);
-      return signIn(page, identity);
+      const loggedIn = await autoLogin;
+      expect(loggedIn.status()).toBe(201);
+      const { accessToken } = await loggedIn.json();
+      await expect(page).toHaveURL(/\/$/);
+      await expect(
+        page.getByRole("heading", { name: "Tonight" }),
+      ).toBeVisible();
+      return { ...identity, token: accessToken };
     }
     async function createDraft(title: string) {
       // R3: the admin films page links to the editor, which also hosts the upload.

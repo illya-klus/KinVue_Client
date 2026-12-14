@@ -31,11 +31,7 @@ test.describe("Live password login through Gateway (KIN-250)", () => {
     );
     await page.getByRole("button", { name: "Create account" }).click();
     expect((await registration).status()).toBe(201);
-    await expect(page).toHaveURL(/\/login$/);
-
-    await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    // Registration signs the user in and lands on Home (no second form).
     await expect(page).toHaveURL(/\/$/);
     await expect(
       page.getByRole("heading", { name: "Tonight" }),
