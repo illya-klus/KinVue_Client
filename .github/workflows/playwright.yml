@@ -29,6 +29,9 @@ jobs:
 
   live-auth:
     runs-on: ubuntu-24.04
+    env:
+      # Disposable stack name; the fault-injection fixture refuses the default kinvue_server.
+      COMPOSE_PROJECT_NAME: kinvue_ci
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v6
@@ -192,6 +195,7 @@ jobs:
         env:
           E2E_SPRINT6: "1"
           E2E_DISPOSABLE_STACK: "1"
+          E2E_COMPOSE_PROJECT: kinvue_ci
           E2E_BACKEND_DIR: ${{ github.workspace }}/KinVue_Server
           E2E_MEDIA_FIXTURE: ${{ github.workspace }}/.e2e-fixtures/source.mp4
           E2E_AUTH_DATABASE_URL: postgresql://kinvue:kinvue@localhost:5432/kinvue
